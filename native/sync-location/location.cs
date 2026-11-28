@@ -64,6 +64,7 @@ class Location {
     }
   }
   static void Main(string[] args) {
+    Console.OutputEncoding = new UTF8Encoding(false);
     try { if (args.Length!=2) throw new Exception("Expected operation and value"); string path=args[0]=="resolve" ? Resolve(args[1]) : args[0]=="inspect" ? args[1] : null; if(path==null) throw new Exception("Unknown operation"); Console.WriteLine(json.Serialize(Inspect(path))); }
     catch(Exception error) { Console.WriteLine(json.Serialize(new {error=error.Message})); }
   }

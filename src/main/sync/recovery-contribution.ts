@@ -29,6 +29,9 @@ import {
 } from './organisation-authority';
 import { currentLedgerProof } from './state-reports';
 import { validateRecoveryLedger } from './recovery-validation';
+import { AppliedBundles } from './applied-bundles';
+import { CausalHistory } from './causal-history';
+import { ConflictQueue } from './conflict-queue';
 import { entityChanges } from './merge-gate';
 import { SYNCED_TABLES } from './crr-schema';
 import { encryptAndSign } from './bundle-crypto';
@@ -171,6 +174,15 @@ export async function applyRecoveryContribution(
   );
   const stage = opened.db;
   try {
+    const reviewed = new Set(
+      (
+        stage
+          .prepare(
+            'SELECT entity_type,entity_id FROM sync_conflicts WHERE resolved_at IS NOT NULL',
+          )
+          .all() as { entity_type: string; entity_id: string }[]
+      ).map((row) => JSON.stringify([row.entity_type, row.entity_id])),
+    );
     const before = readLedgerState(source.sqlite);
     const after = readLedgerState(stage);
     const files = new Map<string, { storedName: string; size: number }>();
@@ -274,7 +286,11 @@ export async function applyRecoveryContribution(
                 desired.file_size = selected.size;
               }
             }
-            if (equal(current, desired)) continue;
+            if (
+              equal(current, desired) &&
+              !reviewed.has(JSON.stringify([table, key]))
+            )
+              continue;
             if (desired && 'version' in desired)
               desired.version =
                 Math.max(
@@ -297,6 +313,18 @@ export async function applyRecoveryContribution(
             );
           }
         }
+        const queue = new ConflictQueue(source.sqlite);
+        const held = queue.getUnresolved();
+        new AppliedBundles(source.sqlite);
+        const history = new CausalHistory(source.sqlite);
+        // All captured comparisons were resolved in the private stage, and the
+        // source fingerprint was checked under this write lock. Keep-current
+        // choices reassert a fresh full row too, so other peers can settle them.
+        for (const conflict of held) {
+          if (!queue.resolve(conflict.id, 'manual'))
+            throw new Error('The source review changed during contribution.');
+          history.promoteReviewedBundle(conflict.bundle_id);
+        }
         const issues = validateRecoveryLedger(source.sqlite);
         if (issues.length) throw new Error(issues.join('\n'));
         const deltas = ledgerChanges(before, after);
@@ -312,18 +340,49 @@ export async function applyRecoveryContribution(
             'Applied reviewed late-account contribution',
             JSON.stringify({
               reviewId: journal.id,
+              resolvedSourceConflicts: held.map((row) => row.id),
               reviewedLedgerDigest: preview.ledgerDigest,
               inputHashes: journal.captures.map((row) => row.backupHash),
               rows: deltas.map((row) => ({ table: row.table, id: row.id })),
             }),
           );
-        const predecessors = journal.captures
-          .slice(1)
-          .map((row) => ({
-            deviceId: row.deviceId,
-            fingerprint: row.rejoinFingerprint,
-            groupId: row.groupId,
-          }));
+        const ownRaw = source.sqlite
+          .prepare(
+            "SELECT value FROM sync_meta WHERE key='cutover.predecessor'",
+          )
+          .pluck()
+          .get() as string | undefined;
+        const ownPath = source.sqlite
+          .prepare(
+            "SELECT value FROM sync_meta WHERE key='cutover.predecessorPath'",
+          )
+          .pluck()
+          .get() as string | undefined;
+        if (ownRaw && ownPath) {
+          const own = JSON.parse(ownRaw) as { deviceId: string };
+          const reviewed = journal.captures
+            .slice(1)
+            .find(
+              (row) =>
+                row.deviceId === own.deviceId && row.originalPath === ownPath,
+            );
+          if (reviewed)
+            source.sqlite
+              .prepare(
+                "UPDATE sync_meta SET value=? WHERE key='cutover.predecessor'",
+              )
+              .run(
+                JSON.stringify({
+                  deviceId: own.deviceId,
+                  fingerprint: reviewed.rejoinFingerprint,
+                }),
+              );
+        }
+        const predecessors = journal.captures.slice(1).map((row) => ({
+          deviceId: row.deviceId,
+          fingerprint: row.rejoinFingerprint,
+          groupId: row.groupId,
+        }));
         const decision = {
           version: 1,
           kind: 'reviewed-contribution',

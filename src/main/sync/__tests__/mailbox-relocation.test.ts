@@ -1,3 +1,4 @@
+import { setImmediate as yieldToRunner } from 'node:timers/promises';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -96,10 +97,11 @@ beforeEach(() => {
   });
   sync.exportNow();
 });
-afterEach(() => {
+afterEach(async () => {
   for (const db of databases.splice(0)) if (db.open) db.close();
   vi.restoreAllMocks();
   fs.rmSync(root, { recursive: true, force: true });
+  await yieldToRunner();
 });
 function joinedPeer(): RecoverySource {
   sync.createSnapshot();
@@ -342,7 +344,14 @@ describe('authorised mailbox relocation', { timeout: 30_000 }, () => {
     });
     expect(joined.success, joined.error).toBe(true);
     const next = context(joined.newDbPath!);
-    const freshSync=new SyncOrchestrator({db:next.sqlite,syncFolder:target,deviceId:device(next),passphrase:secret});freshSync.exportNow();expect(freshSync.getStatus().lastError).toBeNull();
+    const freshSync = new SyncOrchestrator({
+      db: next.sqlite,
+      syncFolder: target,
+      deviceId: device(next),
+      passphrase: secret,
+    });
+    freshSync.exportNow();
+    expect(freshSync.getStatus().lastError).toBeNull();
     expect(
       next.sqlite
         .prepare(

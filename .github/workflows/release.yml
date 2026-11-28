@@ -44,6 +44,11 @@ jobs:
           RELEASE_EVENT: ${{ github.event_name }}
         run: |
           node -e 'const fs = require("fs"); const p = require("./package.json"); const l = require("./package-lock.json"); if ((process.env.RELEASE_EVENT === "push" && process.env.RELEASE_TAG !== "v" + p.version) || l.version !== p.version) throw Error("Tag, package and lockfile versions must match"); if (!fs.existsSync("resources/update-public-key.pem")) throw Error("Configure the Fidra release verification key first")'
+      - name: Build the native mailbox reference helper
+        shell: bash
+        run: |
+          node scripts/build-sync-location.mjs
+          echo "FIDRA_NATIVE_LOCATION_BUILT=1" >> "$GITHUB_ENV"
       - name: Install dependencies with reviewed Node compatibility patch
         shell: bash
         run: |

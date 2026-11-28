@@ -1,3 +1,4 @@
+import { priorMailboxManifest } from './prior-mailbox';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -311,8 +312,8 @@ export class StateReports {
     const report = decodeStateReport(bytes, passphrase);
     if (
       report.groupId !== binding.groupId ||
-      (report.locationId === binding.locationId &&
-        report.manifestHash !== binding.manifestHash)
+      report.locationId !== binding.locationId ||
+      report.manifestHash !== binding.manifestHash
     )
       throw new Error('State report belongs to another mailbox.');
     const hash = sha256(bytes);
@@ -367,16 +368,32 @@ export class StateReports {
           `${report.deviceId}_${String(report.sequence).padStart(10, '0')}_${sha256(bytes)}.state`
         )
           throw new Error('State report identity differs from its filename.');
-        this.receive(bytes, passphrase, binding);
+        if (report.locationId !== binding.locationId) {
+          const previous = priorMailboxManifest(
+            folder,
+            passphrase,
+            binding,
+            report.locationId,
+          );
+          if (
+            !previous ||
+            report.groupId !== binding.groupId ||
+            report.manifestHash !== previous
+          )
+            throw new Error('Unrecognised historical state report.');
+          this.receive(bytes, passphrase, {
+            ...binding,
+            locationId: report.locationId,
+            manifestHash: previous,
+          });
+        } else this.receive(bytes, passphrase, binding);
       } catch {
         rejected++;
       }
     }
     return rejected;
   }
-  latest(
-    binding: FolderBinding,
-  ): {
+  latest(binding: FolderBinding): {
     report: StateReport;
     payloadHash: string;
     observedAt: string;

@@ -10,7 +10,10 @@ import {
 } from '../location-reference';
 const directories: string[] = [];
 beforeAll(() => {
-  if (['darwin', 'win32'].includes(process.platform))
+  if (
+    ['darwin', 'win32'].includes(process.platform) &&
+    process.env.FIDRA_NATIVE_LOCATION_BUILT !== '1'
+  )
     execFileSync(process.execPath, ['scripts/build-sync-location.mjs'], {
       cwd: process.cwd(),
       stdio: 'pipe',

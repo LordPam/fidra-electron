@@ -1,3 +1,4 @@
+import { setImmediate as yieldToRunner } from 'node:timers/promises';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -84,10 +85,11 @@ beforeEach(() => {
     actorName: 'Owner',
   };
 });
-afterEach(() => {
+afterEach(async () => {
   for (const handle of opened.splice(0)) if (handle.open) handle.close();
   vi.restoreAllMocks();
   fs.rmSync(root, { recursive: true, force: true });
+  await yieldToRunner();
 });
 function peer(): { db: Database.Database; file: string } {
   const file = path.join(root, `${crypto.randomUUID()}.fdra`);
@@ -693,6 +695,28 @@ describe('persistent reviewed recovery', { timeout: 30_000 }, () => {
     );
     expect(sourceFingerprint(db)).toBe(originalFingerprint);
     expect(predecessorForJoin(db, destination, secret)?.deviceId).toBe(oldId);
+    requestCutoverCheck(
+      next.db,
+      destination,
+      secret,
+      getFolderBinding(next.db)!,
+      initial.id,
+    );
+    const freshReports = new StateReports(
+      next.db,
+      next.db
+        .prepare("SELECT value FROM sync_meta WHERE key='device.id'")
+        .pluck()
+        .get() as string,
+    );
+    freshReports.publish(
+      destination,
+      secret,
+      getFolderBinding(next.db)!,
+      '0.1.31',
+    );
+    expect(recoveredCutoverStatus(current, secret)!.canComplete).toBe(true);
+
     expect(
       (
         await applyRecoveryContribution(
@@ -870,11 +894,13 @@ describe('persistent reviewed recovery', { timeout: 30_000 }, () => {
         .get(),
     ).toBe(source.dbPath);
     expect(
-      db
-        .prepare("SELECT value FROM sync_meta WHERE key='recovery.rejoined'")
-        .pluck()
-        .get(),
-    ).toContain(joinedPath);
+      JSON.parse(
+        db
+          .prepare("SELECT value FROM sync_meta WHERE key='recovery.rejoined'")
+          .pluck()
+          .get() as string,
+      ).newDbPath,
+    ).toBe(joinedPath);
     expect(
       db.prepare("SELECT amount FROM transactions WHERE id='tx'").pluck().get(),
     ).toBe('10.00');
@@ -929,5 +955,65 @@ describe('persistent reviewed recovery', { timeout: 30_000 }, () => {
         .pluck()
         .get(),
     ).toBe(0);
+  });
+  it('publishes a fresh keep-current contribution and clears the captured operational review atomically', async () => {
+    const folder = path.join(root, 'modern');
+    fs.mkdirSync(folder);
+    initializeOrBindSyncFolder(db, folder, secret);
+    db.prepare(
+      "INSERT INTO settings(key,value,scope) VALUES ('localSync.syncFolder',?,'device')",
+    ).run(folder);
+    const local = currentChanges(db).find(
+      (row) => row.table === 'transactions' && row.cid === 'amount',
+    )!;
+    const remote = { ...local, val: '42.00', site_id: crypto.randomBytes(16) };
+    new ConflictQueue(db).insert({
+      entity_type: 'transactions',
+      entity_id: 'tx',
+      field_name: 'amount',
+      local_value: '10.00',
+      remote_value: '42.00',
+      local_site_id: local.site_id.toString('hex'),
+      remote_site_id: remote.site_id.toString('hex'),
+      local_version: local.col_version,
+      remote_version: remote.col_version,
+      bundle_id: crypto.randomUUID(),
+      changeset_json: JSON.stringify(serializeChangesetRow(remote)),
+      local_changeset_json: JSON.stringify([serializeChangesetRow(local)]),
+    });
+    let review = await prepareRecovery(
+      source,
+      { purpose: 'contribution', mailboxes: [], peerLedgers: [] },
+      secret,
+    );
+    expect(review.conflicts).toHaveLength(1);
+    review = resolveRecoveryChoice(
+      source,
+      review.id,
+      review.conflicts[0].id,
+      'keep-local',
+      review.reviewDigest,
+      secret,
+    );
+    expect(review.conflicts).toEqual([]);
+    await applyRecoveryContribution(
+      source,
+      {
+        id: review.id,
+        reviewDigest: review.reviewDigest,
+        confirmReviewedChanges: true,
+        allowPredecessorRejoin: false,
+      },
+      secret,
+    );
+    expect(
+      db.prepare("SELECT amount FROM transactions WHERE id='tx'").pluck().get(),
+    ).toBe('10.00');
+    expect(new ConflictQueue(db).count()).toBe(0);
+    expect(
+      currentChanges(db).find(
+        (row) => row.table === 'transactions' && row.cid === 'amount',
+      )!.col_version,
+    ).toBeGreaterThan(local.col_version);
   });
 });
