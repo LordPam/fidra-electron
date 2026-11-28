@@ -205,7 +205,9 @@ afterEach(async () => {
 
 // ─── Tests ───────────────────────────────────────────────────────────
 
-describe('SyncOrchestrator', () => {
+// These integration cases run real 600,000-iteration key derivation on every
+// bundle, receipt and state report; keep a bounded budget on both CI hosts.
+describe('SyncOrchestrator', { timeout: 30_000 }, () => {
   test('a disagreement on one transfer half holds both incoming halves for joint review', () => {
     const a = makeOrchestrator(dbA, 'device-a');
     const b = makeOrchestrator(dbB, 'device-b');
