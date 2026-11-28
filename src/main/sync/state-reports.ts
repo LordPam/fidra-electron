@@ -311,8 +311,8 @@ export class StateReports {
     const report = decodeStateReport(bytes, passphrase);
     if (
       report.groupId !== binding.groupId ||
-      report.locationId !== binding.locationId ||
-      report.manifestHash !== binding.manifestHash
+      (report.locationId === binding.locationId &&
+        report.manifestHash !== binding.manifestHash)
     )
       throw new Error('State report belongs to another mailbox.');
     const hash = sha256(bytes);

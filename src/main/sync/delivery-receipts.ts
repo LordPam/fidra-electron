@@ -96,7 +96,10 @@ export class DeliveryReceipts {
         const bytes = fs.readFileSync(file);
         if (hash(bytes) !== digest) throw new Error('Receipt hash mismatch');
         const receipt = receiptSchema.parse(JSON.parse(verifyAndDecrypt(bytes, passphrase).toString('utf8')));
-        if (receipt.groupId !== binding.groupId || receipt.locationId !== binding.locationId) throw new Error('Receipt mailbox mismatch');
+        if (receipt.groupId !== binding.groupId) throw new Error('Receipt team mismatch');
+        // A signed relocation preserves immutable historical receipt files, but
+        // an observation of the old location cannot acknowledge this location.
+        if (receipt.locationId !== binding.locationId) { this.db.prepare('INSERT OR IGNORE INTO sync_seen_receipts (hash) VALUES (?)').run(digest); continue; }
         this.db.transaction(() => {
           if (receipt.receiverDeviceId !== this.ownDeviceId) {
             for (const entry of receipt.entries) {

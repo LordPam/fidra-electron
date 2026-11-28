@@ -342,6 +342,7 @@ describe('authorised mailbox relocation', { timeout: 30_000 }, () => {
     });
     expect(joined.success, joined.error).toBe(true);
     const next = context(joined.newDbPath!);
+    const freshSync=new SyncOrchestrator({db:next.sqlite,syncFolder:target,deviceId:device(next),passphrase:secret});freshSync.exportNow();expect(freshSync.getStatus().lastError).toBeNull();
     expect(
       next.sqlite
         .prepare(
