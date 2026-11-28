@@ -1,11 +1,9 @@
 {
   "version": "0.1.31",
   "status": "candidate",
-  "scope": "Local Sync protocol v2 hardening and native staged recovery",
+  "scope": "Local Sync protocol v2 reliability, native location recovery, reviewed contributions and coordinated cutover",
   "outstanding": [
-    "Supported provider/domain detection and persistent location recovery",
-    "Signed same-group organisation relocation and reviewed late-history contributions",
-    "Coordinated old-client cutover and peer convergence acceptance"
+    "Final macOS and Windows service, native desktop and installer acceptance for the completed location/relocation/contribution controls"
   ],
   "acceptance": {
     "commit": "50cd964393612ad8b37f9d7ceacc863a05b3f9ba",

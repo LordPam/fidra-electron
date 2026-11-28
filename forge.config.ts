@@ -40,7 +40,7 @@ const config: ForgeConfig = {
     asar: {
       unpack: '**/node_modules/{better-sqlite3,@vlcn.io}/**',
     },
-    extraResource: ['resources/ai-bridge', ...(fs.existsSync(path.resolve(__dirname, 'resources/update-public-key.pem')) ? ['resources/update-public-key.pem'] : [])],
+    extraResource: ['resources/ai-bridge', 'out/sync-native', ...(fs.existsSync(path.resolve(__dirname, 'resources/update-public-key.pem')) ? ['resources/update-public-key.pem'] : [])],
     protocols: [
       {
         name: 'Fidra',
@@ -49,6 +49,7 @@ const config: ForgeConfig = {
     ],
   },
   hooks: {
+    generateAssets: async () => { execFileSync(process.execPath, [path.resolve(__dirname, 'scripts/build-sync-location.mjs')], { stdio: 'inherit' }); },
     // packageAfterCopy runs at position 3 in Forge's afterCopy chain,
     // RIGHT BEFORE electron-rebuild at position 4. This is the correct
     // place to copy native modules so they get rebuilt for Electron.

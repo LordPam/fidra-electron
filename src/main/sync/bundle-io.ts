@@ -11,7 +11,7 @@ const SNAPSHOTS_SUBDIR = 'snapshots';
 const INVITES_SUBDIR = 'invites';
 
 /** Known sync subdirectory names — used for folder validation. */
-const SYNC_SUBDIRS = [SYNC_SUBDIR, SNAPSHOTS_SUBDIR, 'attachments', INVITES_SUBDIR, 'receipts'] as const;
+const SYNC_SUBDIRS = [SYNC_SUBDIR, SNAPSHOTS_SUBDIR, 'attachments', INVITES_SUBDIR, 'receipts', 'states', 'cutovers'] as const;
 
 // ─── Path safety ─────────────────────────────────────────────────────
 

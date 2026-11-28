@@ -88,3 +88,9 @@ export function accountChanges(before: LedgerState, after: LedgerState): Recover
     changed: [...right].filter(([id, row]) => row.sheet === sheet && left.has(id) && JSON.stringify(row) !== JSON.stringify(left.get(id))).length,
   }));
 }
+
+export function rejoinFingerprint(db:Database.Database):string{
+ const rows=currentChanges(db).filter(isOrgChangeset).filter((row)=>row.table!=='audit_log'&&!(row.table==='personnel'&&row.cid==='device_id')).map((row)=>({...serializeChangesetRow(row),db_version:0}));
+ const queue=db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='sync_conflicts'").get()?db.prepare('SELECT * FROM sync_conflicts WHERE resolved_at IS NULL ORDER BY id').all():[];
+ return sha256(JSON.stringify({rows,queue}));
+}

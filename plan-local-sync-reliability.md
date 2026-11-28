@@ -371,3 +371,12 @@ recovery, signed same-group relocation and reviewed late contributions, and
 coordinated old-client/peer convergence acceptance. These are not implemented or
 accepted merely because fresh-group recovery and installer upgrades passed.
 No stable tag, release publication or discoverable updater metadata was created.
+
+
+## Completed native cutover implementation (2026-11-28; final CI pending)
+
+- Public OS folder references pin file identity, refuse a replacement at the old path, and offer explicit reconnection. Windows Cloud Files registration is advisory provider evidence. macOS provider registration remains unknown where no public cross-provider API can attest it; no xattr/path/process heuristic is advertised as cloud upload proof.
+- Same-group moves preserve group, site, device and export counters. A private authority signs the old/new manifest relationship and an immutable old-location pause. Destination/provider identity, exact evidence and local revision checks gate manifest-last publication. Partial copies resume; new local history refreshes the saved review.
+- Fresh recovery records every predecessor and requires captured/reviewed fingerprints before native rejoining can count it. Retained original files are monitored read-only; late edits block that predecessor's check. Financial/file choices from late backups apply as fresh audited compensations to the current account, preserving its identity and previous bytes. Retired predecessors need explicit reviewed reinstatement.
+- Final acceptance requests a new signed round. Every non-retired predecessor must respond with matching full ledger/reference/attachment digests and no held conflicts. Reports are group-key authenticated historical observations, not independently signed identities or claims about offline/current cloud delivery. Native UI keeps retirement and client-stop decisions explicit.
+- Desktop/installer tests remain restricted to disposable CI runners. No live account, mailbox, university permission or local installed app has been changed. Stable publication remains gated until the final cross-platform run passes.

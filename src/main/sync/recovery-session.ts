@@ -23,6 +23,7 @@ import { validateRecoveryLedger } from './recovery-validation';
 import { captureRecoveryAttachments, attachmentReview, type AttachmentEvidence } from './recovery-attachments';
 import { compareRecoveryTransfer, resolveRecoveryTransfer } from './recovery-transfers';
 import { resolveSyncConflict, decodeConflictRows } from './conflict-resolution';
+import { acceptedPredecessors } from './recovery-cutover';
 import { OutboundBundles } from './outbound-bundles';
 import type { RecoveryPrepareInput, RecoveryPreview } from '../../shared/sync-recovery-types';
 
@@ -37,6 +38,7 @@ export interface RecoveryJournal {
   sourceFingerprint: string;
   actorId: string;
   actorName: string;
+  purpose?: 'recovery' | 'contribution';
   stageDatabaseId: string;
   stageDeviceId: string;
   captures: CapturedSource[];
@@ -46,7 +48,7 @@ export interface RecoveryJournal {
   retiredDevices: string[];
   attachmentSelections: Record<string, string>;
   attachments: AttachmentEvidence[];
-  publication?: { destination: string; rootIdentity: string; databasePath: string; databaseHash: string; reviewDigest: string; files: { relative: string; hash: string }[] };
+  publication?: { destination: string; rootIdentity: string; databasePath: string; databaseHash: string; reviewDigest: string; files: { relative: string; hash: string }[]; oldGate?: { folder: string; name: string; notice: string } };
   publishedDbPath?: string;
   publishedFolder?: string;
 }
@@ -70,19 +72,20 @@ export function readRecoveryJournal(source: RecoverySource, id: string, passphra
   for (const capture of journal.captures) {
     if (path.basename(capture.backupFile) !== capture.backupFile
       || sha256(fs.readFileSync(path.join(directory, capture.backupFile))) !== capture.backupHash) throw new Error('A preserved recovery backup changed.');
+    if (!capture.rejoinFingerprint) capture.rejoinFingerprint = capturePeerLedger(path.join(directory, capture.backupFile)).rejoinFingerprint;
   }
   return journal;
 }
 
 function retained(capture: LedgerCapture, originalPath: string, backupFile: string): CapturedSource {
   return { deviceId: capture.deviceId, siteId: capture.siteId, databaseId: capture.databaseId, groupId: capture.groupId,
-    fingerprint: capture.fingerprint, applied: capture.applied, exportedSequence: capture.exportedSequence,
+    fingerprint: capture.fingerprint, rejoinFingerprint: capture.rejoinFingerprint, applied: capture.applied, exportedSequence: capture.exportedSequence,
     backupHash: capture.backupHash, historyPins: capture.historyPins, originalPath, backupFile };
 }
-function recoverableRows(rows: CrChangesetRow[], expectedGroup: string | null): CrChangesetRow[] {
+function recoverableRows(rows: CrChangesetRow[], expectedGroup: string | null, allowedPreviousGroups: (string | null)[] = []): CrChangesetRow[] {
   return rows.filter(isOrgChangeset).filter((row) => {
     if (row.table !== 'settings' || settingsKey(row) !== 'localSync.groupId') return true;
-    if (row.cid === 'value' && expectedGroup && row.val !== expectedGroup) throw new Error('Incoming history attempts to adopt another team identity.');
+    if (row.cid === 'value' && expectedGroup && row.val !== expectedGroup && !allowedPreviousGroups.includes(row.val as string | null)) throw new Error('Incoming history attempts to adopt another team identity.');
     return false; // The reviewed new team receives a fresh group ID.
   });
 }
@@ -98,20 +101,25 @@ export async function prepareRecovery(source: RecoverySource, input: RecoveryPre
   const directory = recoveryDirectory(source, id);
   fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
   const base = captureCurrentLedger(source, path.join(directory, 'source.fdra'));
+  const currentFolder = source.sqlite.prepare("SELECT value FROM settings WHERE key='localSync.syncFolder'").pluck().get() as string | undefined;
+  const lineage = input.purpose === 'contribution' && currentFolder ? acceptedPredecessors(currentFolder, passphrase) : null;
+  const allowedPreviousGroups = lineage ? [...new Set(lineage.predecessors.map((item) => item.groupId ?? null))] : [];
+
   const captures: CapturedSource[] = [retained(base, fs.realpathSync(source.dbPath), 'source.fdra')];
   const peers: LedgerCapture[] = [];
   for (const [index, file] of input.peerLedgers.entries()) {
     await yieldToApplication();
     const name = `peer-${index}.fdra`;
     const captured = capturePeerLedger(file, path.join(directory, name));
-    assertPeerLineage(base, captured);
-    if (captures.some((capture) => capture.deviceId === captured.deviceId)) throw new Error('Two selected ledgers share a device identity. Review their fork before recovery.');
+    if (input.purpose === 'contribution' && captured.groupId !== base.groupId && !allowedPreviousGroups.includes(captured.groupId)) throw new Error('The selected old account has no signed predecessor relationship to this team.');
+    assertPeerLineage(base, captured, allowedPreviousGroups);
+    if (input.purpose !== 'contribution' && captures.some((capture) => capture.deviceId === captured.deviceId)) throw new Error('Two selected ledgers share a device identity. Review their fork before recovery.');
     peers.push(captured); captures.push(retained(captured, fs.realpathSync(file), name));
   }
   const configured = source.sqlite.prepare("SELECT value FROM settings WHERE key='localSync.syncFolder'").pluck().get() as string | undefined;
   const roots = [...input.mailboxes];
   if (configured && fs.existsSync(configured)) roots.push(configured);
-  const inventory = await inventoryMailboxes(roots, passphrase, path.join(directory, 'evidence'), base.groupId);
+  const inventory = await inventoryMailboxes(roots, passphrase, path.join(directory, 'evidence'), base.groupId, allowedPreviousGroups);
   if (configured && !fs.existsSync(configured)) inventory.warnings.push('The configured old mailbox is unavailable. Its uncaptured history may be missing; keep every original account and review all device backup or retirement decisions.');
   const privateMailbox = path.join(directory, 'mailbox'); fs.mkdirSync(privateMailbox);
   const opened = openDatabase(path.join(directory, 'stage.fdra'));
@@ -120,7 +128,7 @@ export async function prepareRecovery(source: RecoverySource, input: RecoveryPre
   const journal: RecoveryJournal = { version: 1, id, phase: 'preparing', createdAt: new Date().toISOString(),
     sourcePath: fs.realpathSync(source.dbPath), sourceDatabaseId: source.databaseId, sourceFingerprint: base.fingerprint,
     actorId: source.actorId, actorName: source.actorName, stageDatabaseId: opened.databaseId, stageDeviceId,
-    captures, inventory: { ...inventory, bundles: [] }, issues: [...inventory.issues], warnings: [...inventory.warnings],
+    purpose: input.purpose ?? 'recovery', captures, inventory: { ...inventory, bundles: [] }, issues: [...inventory.issues], warnings: [...inventory.warnings],
     retiredDevices: [], attachmentSelections: {}, attachments: [] };
   saveRecoveryJournal(directory, journal, passphrase);
   try {
@@ -130,7 +138,7 @@ export async function prepareRecovery(source: RecoverySource, input: RecoveryPre
       db.prepare("INSERT INTO sync_meta(key,value) VALUES ('device.id',?)").run(stageDeviceId);
       db.prepare("INSERT INTO sync_meta(key,value) VALUES ('device.createdAt',?)").run(new Date().toISOString());
     })();
-    initializeOrBindSyncFolder(db, privateMailbox, passphrase);
+    initializeOrBindSyncFolder(db, privateMailbox, passphrase, { migrationId: id });
     // A new team baseline deliberately includes the captured revisions from all
     // original sites. Ordinary export only sends this fresh site's own edits.
     const baselineHistory = new CausalHistory(db); const outbox = new OutboundBundles(db);
@@ -178,7 +186,7 @@ export async function prepareRecovery(source: RecoverySource, input: RecoveryPre
     for (const [index, peer] of peers.entries()) {
       await yieldToApplication();
       const peerDevice = `recovery-copy-${id}-${index}`;
-      const rows = recoverableRows(peer.rows, base.groupId);
+      const rows = recoverableRows(peer.rows, base.groupId, allowedPreviousGroups);
       const evidence = packBundle({ deviceId: peerDevice, siteId: Buffer.from(peer.siteId, 'hex'), sequenceNumber: 1,
         schemaVersion: 1, groupId: getFolderBinding(db)?.groupId, changesets: rows, passphrase });
       fs.writeFileSync(path.join(directory, `peer-${index}.sealed`), evidence, { flag: 'wx', flush: true, mode: 0o600 });
@@ -188,7 +196,7 @@ export async function prepareRecovery(source: RecoverySource, input: RecoveryPre
     for (const bundle of inventory.bundles) {
       await yieldToApplication();
       const payload = bundle.payload;
-      if (payload.groupId && base.groupId && payload.groupId !== base.groupId) {
+      if (payload.groupId && base.groupId && payload.groupId !== base.groupId && !allowedPreviousGroups.includes(payload.groupId)) {
         journal.issues.push(`History from ${payload.deviceId} belongs to another team.`); continue;
       }
       const matches = pins.filter((pin) => pin.bundleId === payload.bundleId || (pin.deviceId === payload.deviceId && pin.sequence === payload.sequenceNumber));
@@ -196,10 +204,10 @@ export async function prepareRecovery(source: RecoverySource, input: RecoveryPre
         journal.issues.push(`History identity ${payload.deviceId}/${payload.sequenceNumber} differs from a captured ledger’s retained ciphertext. Both originals need separate fork review.`); continue;
       }
       if (matches.length) continue;
-      const rows = recoverableRows(payload.changesets, base.groupId);
+      const rows = recoverableRows(payload.changesets, base.groupId, allowedPreviousGroups);
       apply(payload.deviceId, payload.sequenceNumber, payload.bundleId, rows, fs.readFileSync(bundle.file.evidencePath));
     }
-    journal.attachments = await captureRecoveryAttachments(readLedgerState(db).attachments, captures, inventory, base.groupId, directory, passphrase);
+    journal.attachments = await captureRecoveryAttachments(readLedgerState(db).attachments, captures, inventory, base.groupId, directory, passphrase, allowedPreviousGroups);
     journal.phase = 'review';
     db.pragma('wal_checkpoint(TRUNCATE)');
     saveRecoveryJournal(directory, journal, passphrase);
@@ -233,7 +241,7 @@ export function recoveryPreview(source: RecoverySource, id: string, passphrase: 
       if (match) peerIds.add(match[1]);
     }
     const issues = [...journal.issues, ...validateRecoveryLedger(db)];
-    if (journal.phase !== 'published' && sourceFingerprint(source.sqlite) !== journal.sourceFingerprint) issues.push('The operational ledger changed after this recovery started. Preserve this review and start a fresh stage.');
+    if (journal.phase !== 'published' && journal.phase !== 'applied' && sourceFingerprint(source.sqlite) !== journal.sourceFingerprint) issues.push('The operational ledger changed after this recovery started. Preserve this review and start a fresh stage.');
     const manifest = readFolderManifest(path.join(directory, 'mailbox'), passphrase);
     const conflicts = new ConflictQueue(db).getUnresolved().map((conflict) => {
       const summary = { id: conflict.id, table: conflict.entity_type,
@@ -248,7 +256,7 @@ export function recoveryPreview(source: RecoverySource, id: string, passphrase: 
     });
     const attachments = attachmentReview(state.attachments, journal.attachments, journal.attachmentSelections);
     const digest = ledgerDigest(state, Object.fromEntries(attachments.filter((item) => item.selectedHash).map((item) => [item.id, item.selectedHash!])));
-    return { id, phase: journal.phase, createdAt: journal.createdAt, sourceName: path.basename(source.dbPath),
+    return { id, phase: journal.phase, purpose: journal.purpose ?? 'recovery', createdAt: journal.createdAt, sourceName: path.basename(source.dbPath),
       files: journal.inventory.files.length, duplicates: journal.inventory.duplicates, issues: [...new Set(issues)], warnings: journal.warnings,
       peers: [...peerIds].map((deviceId) => ({ deviceId, name: String(base.state.personnel.find((row) => row.device_id === deviceId)?.name ?? 'Unidentified device'),
         hasLedger: journal.captures.some((capture) => capture.deviceId === deviceId), retired: journal.retiredDevices.includes(deviceId) })),

@@ -16,6 +16,8 @@ import { FolderSync, Eye, EyeOff, Loader2, AlertCircle, AlertTriangle, Camera, U
 import { useLocalSyncStore } from '@/stores/local-sync-store';
 import { useAuthStore } from '@/stores/auth-store';
 import { formatRelativeTime } from '@/lib/format';
+import { SyncCutoverPanel } from '@/components/SyncCutoverPanel';
+import { SyncLocationRecovery } from '@/components/SyncLocationRecovery';
 import { SyncDeliveryDetails } from '@/components/SyncDeliveryDetails';
 import type { PersonnelRecord, PersonnelRole } from '../../shared/auth-types';
 
@@ -319,6 +321,8 @@ export function LocalSyncSetupDialog({ open, onOpenChange }: LocalSyncSetupDialo
           </DialogHeader>
 
           <div className="space-y-3">
+            <SyncLocationRecovery folder={syncFolder} />
+            <SyncCutoverPanel isAdmin={isAdmin} />
             <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm items-center">
               <span className="text-muted-foreground">Status</span>
               <div className="flex items-center justify-end gap-2">

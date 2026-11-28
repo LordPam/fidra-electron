@@ -35,7 +35,10 @@ import { classifyChangesets, applyMergeResult, isDeleteChangeset } from './merge
 import { ConflictQueue } from './conflict-queue';
 import { AppliedBundles } from './applied-bundles';
 import { OutboundBundles } from './outbound-bundles';
-import { assertFolderBinding, getFolderBinding } from './folder-binding';
+import { version as appVersion } from '../../../package.json';
+import { publishContributionReceipts } from './contribution-receipts';
+import { StateReports } from './state-reports';
+import { assertFolderBinding, getFolderBinding, enrichBoundLocation } from './folder-binding';
 import { DeliveryReceipts } from './delivery-receipts';
 import { CausalHistory } from './causal-history';
 import { reconcileSupersededConflicts } from './conflict-resolution';
@@ -248,6 +251,7 @@ export class SyncOrchestrator {
   private exportError: string | null = null;
   private importError: string | null = null;
   private watcher: FolderWatcher | null = null;
+  private stateReports: StateReports;
 
   // In-memory state (D1)
   private lastExportedVersion = 0;
@@ -296,6 +300,7 @@ export class SyncOrchestrator {
     this.outboundBundles = new OutboundBundles(this.db);
     this.deliveryReceipts = new DeliveryReceipts(this.db, this.deviceId);
     this.causalHistory = new CausalHistory(this.db);
+    this.stateReports = new StateReports(this.db, this.deviceId);
   }
 
   // ─── Lifecycle ──────────────────────────────────────────────────
@@ -309,6 +314,7 @@ export class SyncOrchestrator {
 
     // A vanished provider root is an error, never a directory to recreate.
     try {
+      enrichBoundLocation(this.db, this.syncFolder, this.passphrase);
       this.assertSyncRootUnchanged();
       ensureSyncFolderStructure(this.syncFolder);
     } catch (error) {
@@ -960,6 +966,7 @@ export class SyncOrchestrator {
     try {
       this.assertSyncRootUnchanged();
       writeHeartbeat(this.syncFolder, this.deviceId);
+      this.reconcileReceipts();
       this.evaluateStaleness().catch((e) => {
         syncLog('warn', 'Staleness evaluation failed', { error: errorMessage(e) });
       });
@@ -1029,6 +1036,10 @@ export class SyncOrchestrator {
       const binding = assertFolderBinding(this.db, this.syncFolder);
       this.deliveryReceipts.publish(this.syncFolder, this.passphrase, binding);
       const rejected = this.deliveryReceipts.scan(this.syncFolder, this.passphrase, binding);
+      publishContributionReceipts(this.db, this.syncFolder);
+      this.stateReports.publish(this.syncFolder, this.passphrase, binding, appVersion);
+      const rejectedStates = this.stateReports.scan(this.syncFolder, this.passphrase, binding);
+      if (rejectedStates) throw new Error(`${rejectedStates} state report(s) require review.`);
       this.receiptError = rejected > 0 ? `${rejected} delivery receipt(s) could not be verified. They will be retried.` : null;
     } catch (error) {
       this.receiptError = `Delivery receipts pending: ${errorMessage(error)}`;

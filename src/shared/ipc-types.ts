@@ -593,6 +593,18 @@ export interface IpcChannels {
   };
 
   // Local Sync
+  'localSync:cutoverStatus': { args: [string?]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-cutover-types').CutoverStatus | null> };
+  'localSync:replacementAccount': { args: []; result: import('./sync-recovery-types').RecoveryResult<string | null> };
+  'localSync:relocationPrepare': { args: [import('./sync-cutover-types').RelocationPrepareInput]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-cutover-types').CutoverStatus> };
+  'localSync:relocationRefresh': { args: [string]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-cutover-types').CutoverStatus> };
+  'localSync:relocationPublish': { args: [import('./sync-cutover-types').RelocationPublishInput]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-cutover-types').CutoverStatus> };
+  'localSync:relocationFollow': { args: [string]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-cutover-types').CutoverStatus> };
+  'localSync:cutoverCheck': { args: [string]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-cutover-types').CutoverStatus | null> };
+  'localSync:cutoverComplete': { args: [{ id: string; retiredDevices: string[]; confirmOldClientsStopped: boolean }]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-cutover-types').CutoverStatus> };
+  'localSync:linkPredecessor': { args: [string]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-cutover-types').CutoverStatus | null> };
+  'localSync:contributionApply': { args: [import('./sync-recovery-types').ContributionApplyInput]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-recovery-types').RecoveryPreview> };
+  'localSync:inspectLocation': { args: [string]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-location-types').SyncLocationInfo> };
+  'localSync:findFolder': { args: []; result: import('./sync-recovery-types').RecoveryResult<import('./sync-location-types').SyncLocationInfo> };
   'localSync:recoveryList': { args: []; result: import('./sync-recovery-types').RecoveryResult<{ id: string; createdAt: string; phase: string }[]> };
   'localSync:recoveryPrepare': { args: [import('./sync-recovery-types').RecoveryPrepareInput]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-recovery-types').RecoveryPreview> };
   'localSync:recoveryPreview': { args: [string]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-recovery-types').RecoveryPreview> };

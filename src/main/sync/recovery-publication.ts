@@ -10,7 +10,8 @@ import { writeAttachmentFile } from './attachment-transport';
 import { createSnapshot } from './compaction';
 import { SyncOrchestrator } from './sync-orchestrator';
 import { encryptAndSign } from './bundle-crypto';
-import { signOrganisationDecision } from './organisation-authority';
+import { cutoverMarkerName,sealCutover,writeImmutableRoot,type CutoverDecision } from './cutover-protocol';
+import { hasOrganisationAuthority,signOrganisationDecision } from './organisation-authority';
 import { recoveryDirectory, readRecoveryJournal, saveRecoveryJournal, recoveryPreview } from './recovery-session';
 import { readRecoveryAttachment, verifyLocalAttachmentEvidence } from './recovery-attachments';
 import { verifyInventory } from './recovery-inventory';
@@ -41,7 +42,7 @@ function exclusive(file: string, bytes: Buffer): void {
 }
 function mailboxFiles(folder: string): { relative: string; hash: string }[] {
   const files = [{ relative: '.fidra-sync', hash: sha256(fs.readFileSync(path.join(folder, '.fidra-sync'))) }];
-  for (const dir of ['sync', 'snapshots', 'attachments', 'receipts', 'invites']) {
+  for (const dir of ['sync', 'snapshots', 'attachments', 'receipts', 'invites', 'states', 'cutovers']) {
     const child = path.join(folder, dir); if (!fs.existsSync(child)) continue;
     for (const entry of fs.readdirSync(child, { withFileTypes: true })) {
       if (!entry.isFile() || entry.isSymbolicLink()) throw new Error('Unexpected private publication object.');
@@ -59,6 +60,7 @@ export async function publishRecovery(source: RecoverySource, input: RecoveryPub
   source.verifyAccess?.();
   const directory = recoveryDirectory(source, input.id);
   const journal = readRecoveryJournal(source, input.id, passphrase);
+  if (journal.purpose === 'contribution') throw new Error('Apply this reviewed contribution to the current account; it is not a new team publication.');
   const pending = source.sqlite.prepare("SELECT value FROM sync_meta WHERE key='recovery.pending'").pluck().get() as string | undefined;
   if (pending && JSON.parse(pending).id !== input.id) throw new Error('Another recovery reached its final commit. Resume that saved review before publishing a different recovery.');
   const markPublished = (databasePath: string) => source.sqlite.transaction(() => {
@@ -77,7 +79,7 @@ export async function publishRecovery(source: RecoverySource, input: RecoveryPub
   const destination = path.resolve(input.destinationFolder);
   const identity = rootIdentity(destination);
   if (journal.inventory.roots.some((root) => isWithin(root.path, destination) || isWithin(destination, root.path)) || isWithin(directory, destination) || isWithin(destination, directory)) throw new Error('Choose a new dedicated mailbox outside the old history and private recovery directories.');
-  await verifyInventory(journal.inventory);
+  await verifyInventory(journal.inventory,journal.publication?.oldGate?[{source:journal.publication.oldGate.folder,relativePath:journal.publication.oldGate.name,sha256:sha256(Buffer.from(journal.publication.oldGate.notice,'base64'))}]:[]);
   await verifyLocalAttachmentEvidence(journal.attachments);
   for (const capture of journal.captures.slice(1)) {
     await yieldToApplication();
@@ -114,8 +116,12 @@ export async function publishRecovery(source: RecoverySource, input: RecoveryPub
       const manifest = readFolderManifest(privateMailbox, passphrase);
       const decision = { version: 1, migrationId: journal.id, groupId: group, locationId: manifest.locationId,
         authorityPublicKey: manifest.authorityPublicKey!, manifestHash: getFolderBinding(db)!.manifestHash,
-        retiredDevices: [...retired].sort(), predecessors: journal.captures.map((item) => ({ deviceId: item.deviceId, fingerprint: item.fingerprint })),
+        retiredDevices: [...retired].sort(), requiredDevices: preview.peers.map((item) => item.deviceId), fingerprintKind: 'ledger-rejoin-v1',
+        predecessors: journal.captures.map((item) => ({ deviceId: item.deviceId, fingerprint: item.rejoinFingerprint, groupId: item.groupId })),
         reviewedLedgerDigest: preview.ledgerDigest, createdAt: journal.createdAt };
+      db.prepare("INSERT INTO sync_meta(key,value) VALUES ('cutover.predecessor',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .run(JSON.stringify({ deviceId: journal.captures[0].deviceId, fingerprint: journal.captures[0].rejoinFingerprint }));
+      db.prepare("INSERT INTO sync_meta(key,value) VALUES ('cutover.predecessorPath',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").run(journal.sourcePath);
       const certificate = encryptAndSign(Buffer.from(JSON.stringify({ decision, signature: signOrganisationDecision(db, manifest.authorityPublicKey!, passphrase, decision) })), passphrase);
       writeSyncFileExclusively(privateMailbox, 'receipts', `${journal.id}.recovery`, certificate);
       // Device settings do not leave this database. Bind only after copying the
@@ -126,6 +132,13 @@ export async function publishRecovery(source: RecoverySource, input: RecoveryPub
     } finally { db.close(); }
     journal.publication = { destination, rootIdentity: identity, databasePath: newAccountPath(),
       databaseHash: '', reviewDigest: input.reviewDigest, files: mailboxFiles(privateMailbox) };
+    const prior=getFolderBinding(source.sqlite);const priorFolder=source.sqlite.prepare("SELECT value FROM settings WHERE key='localSync.syncFolder'").pluck().get() as string|undefined;
+    if(prior?.authorityPublicKey&&prior.generation&&priorFolder&&journal.inventory.roots.some((root)=>root.path===fs.realpathSync(priorFolder))&&hasOrganisationAuthority(source.sqlite,prior.authorityPublicKey)){
+      const next=readFolderManifest(privateMailbox,passphrase);const bytes=fs.readFileSync(path.join(privateMailbox,'.fidra-sync'));
+      const move:CutoverDecision={version:1,id:journal.id,kind:'recovery',createdAt:journal.createdAt,from:{groupId:prior.groupId,locationId:prior.locationId,generation:prior.generation,manifestHash:prior.manifestHash,authorityPublicKey:prior.authorityPublicKey},to:{groupId:next.groupId,locationId:next.locationId,generation:next.generation!,manifestHash:sha256(bytes),authorityPublicKey:next.authorityPublicKey!},requiredDevices:preview.peers.map((peer)=>peer.deviceId),retiredDevices:[...retired].sort(),minimumProtocol:2};
+      const notice=sealCutover(move,signOrganisationDecision(source.sqlite,prior.authorityPublicKey,passphrase,move),passphrase);const name=cutoverMarkerName(prior.locationId);writeImmutableRoot(privateMailbox,name,notice);
+      journal.publication.oldGate={folder:fs.realpathSync(priorFolder),name,notice:notice.toString('base64')};journal.publication.files.unshift({relative:name,hash:sha256(notice)});
+    }
     journal.phase = 'publishing'; saveRecoveryJournal(directory, journal, passphrase);
   }
   const plan = journal.publication!;
@@ -138,7 +151,7 @@ export async function publishRecovery(source: RecoverySource, input: RecoveryPub
     // Do not publish the manifest if a source changed while large objects copied.
     if (file.relative === '.fidra-sync') {
       source.verifyAccess?.();
-      await verifyInventory(journal.inventory);
+      await verifyInventory(journal.inventory,journal.publication?.oldGate?[{source:journal.publication.oldGate.folder,relativePath:journal.publication.oldGate.name,sha256:sha256(Buffer.from(journal.publication.oldGate.notice,'base64'))}]:[]);
       await verifyLocalAttachmentEvidence(journal.attachments);
       for (const capture of journal.captures.slice(1)) if (capturePeerLedger(capture.originalPath).fingerprint !== capture.fingerprint) throw new Error('A peer changed during publication. Start a fresh review.');
       source.verifyAccess?.();
@@ -150,8 +163,8 @@ export async function publishRecovery(source: RecoverySource, input: RecoveryPub
         .run(JSON.stringify({ id: journal.id }));
     }
     const parts = file.relative.split(path.sep);
-    if (parts.length === 1) continue; // The manifest commits under the source write lock below.
-    writeSyncFileExclusively(destination, parts[0] as 'sync' | 'snapshots' | 'attachments' | 'receipts' | 'invites', parts[1], bytes);
+    if (parts.length === 1) { if(file.relative!=='.fidra-sync')writeImmutableRoot(destination,file.relative,bytes);continue; } // Manifest commits under the source write lock below.
+    writeSyncFileExclusively(destination, parts[0] as 'sync' | 'snapshots' | 'attachments' | 'receipts' | 'invites' | 'states' | 'cutovers', parts[1], bytes);
   }
   // A durable pending marker already exists. Hold SQLite's write lock through
   // the final filesystem commit so a second process cannot slip in a local edit.
@@ -163,6 +176,7 @@ export async function publishRecovery(source: RecoverySource, input: RecoveryPub
     const manifest = plan.files.find((file) => file.relative === '.fidra-sync');
     const manifestBytes = fs.readFileSync(path.join(directory, 'mailbox', '.fidra-sync'));
     if (!manifest || sha256(manifestBytes) !== manifest.hash) throw new Error('Prepared mailbox identity changed.');
+    if(plan.oldGate)writeImmutableRoot(plan.oldGate.folder,plan.oldGate.name,Buffer.from(plan.oldGate.notice,'base64'));
     exclusive(path.join(destination, '.fidra-sync'), manifestBytes);
     const stage = path.join(directory, 'stage.fdra');
     if (!plan.databaseHash) {

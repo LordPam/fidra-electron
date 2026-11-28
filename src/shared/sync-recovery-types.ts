@@ -37,7 +37,8 @@ export interface RecoveryAccountSummary {
 }
 export interface RecoveryPreview {
   id: string;
-  phase: 'preparing' | 'review' | 'publishing' | 'published';
+  phase: 'preparing' | 'review' | 'publishing' | 'published' | 'applied';
+  purpose?: 'recovery' | 'contribution';
   createdAt: string;
   sourceName: string;
   files: number;
@@ -57,7 +58,7 @@ export interface RecoveryPreview {
   publishedDbPath?: string;
   publishedFolder?: string;
 }
-export interface RecoveryPrepareInput { mailboxes: string[]; peerLedgers: string[] }
+export interface RecoveryPrepareInput { mailboxes: string[]; peerLedgers: string[]; purpose?: 'recovery' | 'contribution' }
 export interface RecoveryPublishInput {
   id: string;
   destinationFolder: string;
@@ -67,3 +68,5 @@ export interface RecoveryPublishInput {
   reviewDigest: string;
 }
 export type RecoveryResult<T> = { success: true; value: T } | { success: false; error: string };
+
+export interface ContributionApplyInput { id: string; reviewDigest: string; confirmReviewedChanges: boolean; allowPredecessorRejoin: boolean }

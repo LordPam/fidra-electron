@@ -1,3 +1,5 @@
+import { registerCutoverHandlers } from './sync-cutover';
+import { preparePredecessorJoin,attachPredecessorJoin,finishPredecessorJoin,type RejoinPlan } from '../sync/recovery-rejoin';
 import { registerRecoveryHandlers } from './sync-recovery';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -6,7 +8,8 @@ import { z } from 'zod';
 import { resolveContext } from './context-resolver';
 import { initializeCrr, isCrrInitialized } from '../sync/crr-schema';
 import { initializeDeviceIdentity, getDeviceIdentity } from '../sync/device-identity';
-import { initializeOrBindSyncFolder, bindExistingSyncFolder } from '../sync/folder-binding';
+import { initializeOrBindSyncFolder, bindExistingSyncFolder, locateBoundMailbox, getFolderBinding } from '../sync/folder-binding';
+import { inspectLocation } from '../sync/location-reference';
 import { resolveSyncConflict } from '../sync/conflict-resolution';
 import { assertApplicationPermission } from '../services/application-access';
 import { SyncOrchestrator } from '../sync/sync-orchestrator';
@@ -30,6 +33,7 @@ const SETTING_PASSPHRASE = 'localSync.passphrase';
 
 export function registerLocalSyncHandlers(): void {
   registerRecoveryHandlers();
+  registerCutoverHandlers();
   // ─── localSync:configure ──────────────────────────────────────────
   ipcMain.handle('localSync:configure', (event, rawConfig: unknown) => {
     try {
@@ -130,6 +134,26 @@ export function registerLocalSyncHandlers(): void {
       }
       return { success: false, error: message };
     }
+  });
+
+  ipcMain.handle('localSync:inspectLocation', (event, raw: unknown) => {
+    try {
+      const ctx = resolveContext(event); assertApplicationPermission(ctx, 'ledgerUse');
+      const folder = z.string().min(1).refine((value) => !value.includes('\0')).parse(raw);
+      fs.accessSync(folder, fs.constants.R_OK);
+      const result = inspectLocation(folder, true);
+      return { success: true, value: { path: result.path || null, provider: result.provider.kind, providerName: result.provider.name, detail: result.error ?? result.provider.detail, savedReference: !!result.reference } };
+    } catch (error) { return { success: false, error: errorMessage(error) }; }
+  });
+  ipcMain.handle('localSync:findFolder', (event) => {
+    try {
+      const ctx = resolveContext(event); assertApplicationPermission(ctx, 'ledgerUse');
+      const secret = ctx.localSyncPassphrase ?? ctx.settingsRepo.getSetting(SETTING_PASSPHRASE);
+      if (!secret) throw new Error('Sign in before verifying the saved mailbox.');
+      const result = locateBoundMailbox(ctx.sqlite, secret);
+      const provider = result.path ? inspectLocation(result.path, true).provider : getFolderBinding(ctx.sqlite)?.provider;
+      return { success: true, value: { path: result.path, provider: provider?.kind ?? 'unknown', providerName: provider?.name, detail: result.detail, savedReference: !!getFolderBinding(ctx.sqlite)?.reference } };
+    } catch (error) { return { success: false, error: errorMessage(error) }; }
   });
 
   // ─── localSync:getConfig ──────────────────────────────────────────
@@ -364,7 +388,9 @@ export function registerLocalSyncHandlers(): void {
   });
 
   // ─── localSync:joinViaInvite ──────────────────────────────────────────
-  ipcMain.handle('localSync:joinViaInvite', (_event, rawOpts: unknown): MigrationResult => {
+  ipcMain.handle('localSync:joinViaInvite', (event, rawOpts: unknown): MigrationResult => {
+    let rejoin: RejoinPlan | undefined;
+    const original=resolveContext(event);
     try {
       const { syncFolder, email, inviteCode, password, newDbPath: chosenPath } = localSyncJoinViaInviteSchema.parse(rawOpts);
 
@@ -393,6 +419,7 @@ export function registerLocalSyncHandlers(): void {
 
       const invitation = readInvitationIdentity(syncFolder, email, inviteCode);
       if (invitation) assertInvitationMailbox(syncFolder, invitation, passphrase);
+      rejoin=preparePredecessorJoin(original.sqlite,original.dbPath,syncFolder,newDbPath,passphrase);
       // Join using the recovered passphrase
       const result = joinLocalSync({ syncFolder, passphrase, newDbPath, afterImport: (db) => {
         const personnelRepo = new PersonnelRepo(db);
@@ -408,7 +435,10 @@ export function registerLocalSyncHandlers(): void {
           : LocalAuthService.setPasswordForPersonnel(personnelRepo, email, password, passphrase!);
         if (!setResult.success) throw new Error(setResult.error ?? 'Your account could not be activated. Try again after OneDrive finishes syncing.');
         db.prepare("DELETE FROM settings WHERE key = 'localSync.passphrase' AND scope = 'device'").run();
+        if(rejoin)attachPredecessorJoin(original.sqlite,db,rejoin);
       } });
+
+      if(rejoin){finishPredecessorJoin(original.sqlite,rejoin,result.success);if(result.success)original.localSyncOrchestrator?.stop();rejoin=undefined;}
 
       // If join failed (e.g. no snapshot), probe folder to differentiate genuine vs OneDrive lag
       if (!result.success && result.error) {
@@ -447,6 +477,7 @@ export function registerLocalSyncHandlers(): void {
 
       return result;
     } catch (e) {
+      if(rejoin)finishPredecessorJoin(original.sqlite,rejoin,false);
       if (e instanceof z.ZodError) {
         return { success: false, error: `Invalid options: ${e.issues.map((i) => i.message).join(', ')}` };
       }

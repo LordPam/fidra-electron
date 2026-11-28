@@ -3,7 +3,7 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 import { z } from 'zod';
 import { loadCrSqlite } from '../database/crsqlite-lifecycle';
-import { currentChanges, readLedgerState, sourceFingerprint, sha256, type LedgerState } from './recovery-state';
+import { currentChanges, readLedgerState, sourceFingerprint, rejoinFingerprint, sha256, type LedgerState } from './recovery-state';
 import { isOrgChangeset } from './settings-filter';
 import type { CrChangesetRow } from './bundle-format';
 import type { SyncConflict } from './conflict-queue';
@@ -22,6 +22,7 @@ export interface LedgerCapture {
   databaseId: string;
   groupId: string | null;
   fingerprint: string;
+  rejoinFingerprint: string;
   state: LedgerState;
   rows: CrChangesetRow[];
   applied: string[];
@@ -54,7 +55,7 @@ function capture(db: Database.Database, destination?: string): LedgerCapture {
       for (const row of db.prepare('SELECT device_id,sequence_number,payload FROM sync_outbound_bundles').all() as { device_id: string; sequence_number: number; payload: Buffer }[]) historyPins.push({ deviceId: row.device_id, sequence: row.sequence_number, hash: sha256(row.payload) });
     }
     if (destination) fs.writeFileSync(destination, bytes, { flag: 'wx', flush: true, mode: 0o600 });
-    return { deviceId, databaseId, siteId, groupId: group ?? null, fingerprint: sourceFingerprint(db), state, rows, applied,
+    return { deviceId, databaseId, siteId, groupId: group ?? null, fingerprint: sourceFingerprint(db), rejoinFingerprint: rejoinFingerprint(db), state, rows, applied,
       exportedSequence: Number(meta('sync.sequenceNumber') ?? 0), backupHash: sha256(bytes), conflicts, historyPins };
   })();
 }
@@ -76,8 +77,8 @@ export function capturePeerLedger(file: string, destination?: string): LedgerCap
   } finally { db.close(); }
 }
 
-export function assertPeerLineage(base: LedgerCapture, peer: LedgerCapture): void {
-  if (base.groupId && peer.groupId && base.groupId !== peer.groupId) throw new Error('A selected peer ledger belongs to another team.');
+export function assertPeerLineage(base: LedgerCapture, peer: LedgerCapture, allowedPreviousGroups: (string | null)[] = []): void {
+  if (base.groupId && peer.groupId && base.groupId !== peer.groupId && !allowedPreviousGroups.includes(peer.groupId)) throw new Error('A selected peer ledger belongs to another team.');
   const identities = new Set((base.state.personnel ?? []).map((row) => JSON.stringify([row.id, row.email])));
   if (!(peer.state.personnel ?? []).some((row) => identities.has(JSON.stringify([row.id, row.email])))) {
     throw new Error('The peer backup has no matching trusted personnel identity. Its relationship needs separate review.');

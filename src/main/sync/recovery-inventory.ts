@@ -4,6 +4,7 @@ import { setImmediate as yieldToApplication } from 'node:timers/promises';
 import { unpackBundle, type UnpackedBundle } from './bundle-format';
 import { assertSyncRootExists, parseBundleFilename } from './bundle-io';
 import { CRR_SCHEMA_VERSION } from './crr-schema';
+import { decodeStateReport } from './state-reports';
 import { sha256 } from './recovery-state';
 import type { RecoveryFile } from '../../shared/sync-recovery-types';
 
@@ -38,7 +39,7 @@ function collect(folder: string): { path: string; relative: string; kind: Recove
       if (!entry.isFile()) throw new Error(`A mailbox object is not a regular file: ${relative}`);
       const kind = entry.name.endsWith('.bundle') ? 'bundle' : entry.name.endsWith('.snapshot') ? 'snapshot'
         : relative.split(path.sep)[0] === 'attachments' ? 'attachment' : 'metadata';
-      if (depth === 0 && kind === 'metadata' && entry.name !== '.fidra-sync') continue;
+      if (depth === 0 && kind === 'metadata' && entry.name !== '.fidra-sync' && !entry.name.startsWith('.fidra-cutover-')) continue;
       files.push({ path: file, relative, kind });
       if (files.length > 100_000) throw new Error('The mailbox contains too many objects for one recovery stage.');
     }
@@ -49,7 +50,7 @@ function collect(folder: string): { path: string; relative: string; kind: Recove
 
 /** Immutable copies are collected privately. No source, provider ancestor or
  * shared object is created, replaced, renamed or deleted during inspection. */
-export async function inventoryMailboxes(roots: string[], passphrase: string, evidenceDirectory: string, expectedGroupId?: string | null): Promise<RecoveryInventory> {
+export async function inventoryMailboxes(roots: string[], passphrase: string, evidenceDirectory: string, expectedGroupId?: string | null, allowedPreviousGroups: (string | null)[] = []): Promise<RecoveryInventory> {
   fs.mkdirSync(evidenceDirectory, { recursive: true, mode: 0o700 });
   const result: RecoveryInventory = { files: [], bundles: [], issues: [], warnings: [], duplicates: 0, roots: [], devices: [] };
   const devices = new Set<string>();
@@ -70,9 +71,14 @@ export async function inventoryMailboxes(roots: string[], passphrase: string, ev
         const file: InventoryFile = { source: folder, relativePath: entry.relative, sha256: digest, size: bytes.length,
           kind: entry.kind, originalPath: entry.path, evidencePath };
         result.files.push(file);
+        if (entry.relative.split(path.sep)[0] === 'states' && entry.relative.endsWith('.state')) {
+          const report = decodeStateReport(bytes, passphrase);
+          if (expectedGroupId && report.groupId !== expectedGroupId && !allowedPreviousGroups.includes(report.groupId)) throw new Error('State report belongs to a different team.');
+          devices.add(report.deviceId);
+        }
         if (entry.kind !== 'bundle' && entry.kind !== 'snapshot') continue;
         const payload = unpackBundle(bytes, passphrase);
-        if (expectedGroupId && payload.groupId && payload.groupId !== expectedGroupId) throw new Error('This history belongs to a different team.');
+        if (expectedGroupId && payload.groupId && payload.groupId !== expectedGroupId && !allowedPreviousGroups.includes(payload.groupId)) throw new Error('This history belongs to a different team.');
         if (payload.schemaVersion !== CRR_SCHEMA_VERSION) throw new Error('The history schema needs a compatible Fidra version');
         devices.add(payload.deviceId);
         for (const device of Object.keys(payload.coveredDeviceSeqs ?? {})) devices.add(device);
@@ -104,10 +110,16 @@ export async function inventoryMailboxes(roots: string[], passphrase: string, ev
 }
 
 /** Refuse a stale review, including newly arrived files, not just edited files. */
-export async function verifyInventory(inventory: RecoveryInventory): Promise<void> {
+export async function verifyInventory(inventory: RecoveryInventory, additions: { source: string; relativePath: string; sha256: string }[] = []): Promise<void> {
   for (const root of inventory.roots) {
     if (rootIdentity(root.path) !== root.identity) throw new Error('A source mailbox moved or was replaced after review.');
-    const current = collect(root.path).map((file) => file.relative).sort();
+    const current = collect(root.path).filter((file) => {
+      const addition = additions.find((item) => item.source === root.path && item.relativePath === file.relative);
+      if (!addition) return true;
+      const stat = fs.lstatSync(file.path);
+      if (!stat.isFile() || stat.isSymbolicLink() || sha256(fs.readFileSync(file.path)) !== addition.sha256) throw new Error('The staged cutover marker changed.');
+      return false;
+    }).map((file) => file.relative).sort();
     const previous = inventory.files.filter((file) => file.source === root.path).map((file) => file.relativePath).sort();
     if (JSON.stringify(current) !== JSON.stringify(previous)) throw new Error('New or missing mailbox objects require a refreshed recovery review.');
   }

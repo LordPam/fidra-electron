@@ -212,7 +212,7 @@ function writeDeviceIdForPerson(ctx: import('../window/window-context').WindowCo
   }
 }
 
-function startLocalSyncAfterAuth(ctx: import('../window/window-context').WindowContext, retry = false): void {
+export function startLocalSyncAfterAuth(ctx: import('../window/window-context').WindowContext, retry = false): void {
   const syncFolder = ctx.settingsRepo.getSetting('localSync.syncFolder');
   if (!syncFolder || !ctx.localSyncPassphrase) return;
 

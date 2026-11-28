@@ -25,7 +25,7 @@ function readLocal(file: string): Buffer {
  * alternatives are sealed; no plaintext is ever added to the old shared root. */
 export async function captureRecoveryAttachments(
   rows: DomainRow[], sources: { databaseId: string; originalPath: string }[], inventory: RecoveryInventory,
-  oldGroupId: string | null, directory: string, passphrase: string,
+  oldGroupId: string | null, directory: string, passphrase: string, additionalGroups: (string | null)[] = [],
 ): Promise<AttachmentEvidence[]> {
   const target = path.join(directory, 'attachment-evidence'); fs.mkdirSync(target, { recursive: true, mode: 0o700 });
   const result: AttachmentEvidence[] = [];
@@ -48,7 +48,7 @@ export async function captureRecoveryAttachments(
       const bytes = fs.readFileSync(file.evidencePath);
       if (name === storedName) retain(bytes, file.originalPath);
       else if (name === `${storedName}.enc`) retain(verifyAndDecrypt(bytes, passphrase), file.originalPath);
-      else if (oldGroupId && name === attachmentFileName(oldGroupId, storedName)) retain(decodeAttachmentBytes(bytes, storedName, passphrase, oldGroupId), file.originalPath);
+      else for (const group of new Set([oldGroupId, ...additionalGroups])) if (group && name === attachmentFileName(group, storedName)) retain(decodeAttachmentBytes(bytes, storedName, passphrase, group), file.originalPath);
     }
     result.push(evidence);
   }
