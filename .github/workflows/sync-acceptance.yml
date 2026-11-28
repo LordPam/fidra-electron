@@ -74,6 +74,7 @@ jobs:
           else
             export FIDRA_E2E_PACKAGED_EXECUTABLE="$PWD/out/Fidra-win32-x64/Fidra.exe"
             npx playwright test e2e/local-sync.e2e.ts e2e/invitations.e2e.ts e2e/packaged-fidra.e2e.ts e2e/installed-helper.e2e.ts
+            npx playwright test e2e/personal-ai.e2e.ts --grep 'sheet creation|ledger cleanup|general ledger edits'
           fi
       - name: Prepare signing key for installer verification only
         shell: bash

@@ -3,7 +3,7 @@
   "status": "candidate",
   "scope": "Local Sync protocol v2 reliability, native location recovery, reviewed contributions and coordinated cutover",
   "outstanding": [
-    "Final macOS and Windows service, native desktop and installer acceptance for the completed location/relocation/contribution controls"
+    "Combined macOS and Windows acceptance for native sync recovery and the preserved installed 0.1.30 ledger tools"
   ],
   "acceptance": {
     "commit": "50cd964393612ad8b37f9d7ceacc863a05b3f9ba",
@@ -28,5 +28,10 @@
         "installer_upgrade": "success"
       }
     }
+  },
+  "compatibility": {
+    "installed_version": "0.1.30",
+    "preserved_source_commit": "7133310287fd78f39047a7d934cc89e213badbec",
+    "accepted_run": "https://github.com/LordPam/fidra-electron/actions/runs/45698945529"
   }
 }
