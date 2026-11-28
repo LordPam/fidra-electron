@@ -1,4 +1,7 @@
-import { setImmediate as yieldToRunner } from 'node:timers/promises';
+import {
+  setImmediate as yieldToRunner,
+  setTimeout as yieldReporter,
+} from 'node:timers/promises';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -90,6 +93,9 @@ afterEach(async () => {
   vi.restoreAllMocks();
   fs.rmSync(root, { recursive: true, force: true });
   await yieldToRunner();
+  // Windows IPC and Vitest's batched reporter need a timer turn between
+  // synchronous real-crypto cases, not just a queued immediate.
+  await yieldReporter(25);
 });
 function peer(): { db: Database.Database; file: string } {
   const file = path.join(root, `${crypto.randomUUID()}.fdra`);
@@ -1015,5 +1021,63 @@ describe('persistent reviewed recovery', { timeout: 30_000 }, () => {
         (row) => row.table === 'transactions' && row.cid === 'amount',
       )!.col_version,
     ).toBeGreaterThan(local.col_version);
+  });
+  it('retains signed final predecessor retirement after local acceptance metadata is lost', async () => {
+    const other = peer();
+    const oldId = other.db
+      .prepare("SELECT value FROM sync_meta WHERE key='device.id'")
+      .pluck()
+      .get() as string;
+    const review = await prepareRecovery(
+      source,
+      { mailboxes: [], peerLedgers: [other.file] },
+      secret,
+    );
+    const destination = path.join(root, 'recovered');
+    fs.mkdirSync(destination);
+    const published = await publishRecovery(
+      source,
+      {
+        id: review.id,
+        destinationFolder: destination,
+        retiredDevices: [],
+        confirmPausedClients: true,
+        confirmReviewedChanges: true,
+        reviewDigest: review.reviewDigest,
+      },
+      secret,
+    );
+    const next = openDatabase(published.publishedDbPath!);
+    opened.push(next.db);
+    const current = {
+      ...source,
+      sqlite: next.db,
+      databaseId: next.databaseId,
+      dbPath: published.publishedDbPath!,
+    };
+    const binding = getFolderBinding(next.db)!;
+    requestCutoverCheck(next.db, destination, secret, binding, review.id);
+    new StateReports(
+      next.db,
+      next.db
+        .prepare("SELECT value FROM sync_meta WHERE key='device.id'")
+        .pluck()
+        .get() as string,
+    ).publish(destination, secret, binding, '0.1.31');
+    completeRecoveredCutover(current, secret, [oldId], true);
+    next.db
+      .prepare("DELETE FROM sync_meta WHERE key LIKE 'cutover.completed.%'")
+      .run();
+    const status = recoveredCutoverStatus(current, secret)!;
+    expect(status.phase).toBe('complete');
+    expect(status.peers.find((row) => row.deviceId === oldId)?.retired).toBe(
+      true,
+    );
+    expect(() => predecessorForJoin(other.db, destination, secret)).toThrow(
+      'retired',
+    );
+    expect(() => completeRecoveredCutover(current, secret, [], true)).toThrow(
+      'reviewed contribution',
+    );
   });
 });

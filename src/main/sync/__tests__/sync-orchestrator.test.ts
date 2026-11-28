@@ -2,7 +2,7 @@ import { describe, test, expect, beforeEach, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { setImmediate as yieldToRunner } from 'node:timers/promises';
+import { setImmediate as yieldToRunner, setTimeout as yieldReporter } from 'node:timers/promises';
 import Database from 'better-sqlite3';
 import { extensionPath } from '@vlcn.io/crsqlite';
 import { SyncOrchestrator } from '../sync-orchestrator';
@@ -201,6 +201,9 @@ afterEach(async () => {
   // Real key derivation is synchronous. Let Vitest receive its reporting RPC
   // replies between cases instead of starving them for the whole test file.
   await yieldToRunner();
+  // Windows IPC and Vitest's batched reporter need a timer turn between
+  // synchronous real-crypto cases, not just a queued immediate.
+  await yieldReporter(25);
 });
 
 // ─── Tests ───────────────────────────────────────────────────────────

@@ -1,3 +1,8 @@
+import {
+  acceptedCutovers,
+  acceptedRetirements,
+  matchingAcceptance,
+} from './cutover-acceptance';
 import fs from 'node:fs';
 import path from 'node:path';
 import { z } from 'zod';
@@ -99,9 +104,30 @@ export function acceptedPredecessors(
 } | null {
   const certificate = readRecoveryCertificate(folder, secret);
   if (!certificate) return null;
-  const reviewed = reviewedPredecessors(folder, secret);
+  const reviewed = reviewedPredecessors(
+    folder,
+    secret,
+    certificate.migrationId,
+  );
   const predecessors = [...certificate.predecessors, ...reviewed.predecessors];
-  const retired = new Set(certificate.retiredDevices);
+  const binding = readFolderManifest(folder, secret);
+  const records = acceptedCutovers(
+    folder,
+    secret,
+    {
+      version: 1,
+      groupId: certificate.groupId,
+      locationId: binding.locationId,
+      manifestHash: certificate.manifestHash,
+      authorityPublicKey: binding.authorityPublicKey,
+      root: { realPath: folder, dev: '', ino: '' },
+    },
+    certificate.migrationId,
+  );
+  const retired = new Set([
+    ...certificate.retiredDevices,
+    ...acceptedRetirements(records),
+  ]);
   for (const id of reviewed.reinstatedDevices) retired.delete(id);
   return { certificate, predecessors, retiredDevices: [...retired] };
 }
@@ -216,6 +242,12 @@ export function recoveredCutoverStatus(
   const required = [
     ...new Set([
       ...(certificate.requiredDevices ?? []),
+      ...acceptedCutovers(
+        folder,
+        secret,
+        binding,
+        certificate.migrationId,
+      ).flatMap((record) => record.requiredDevices),
       ...accepted.predecessors
         .filter((row) => row.groupId !== certificate.groupId)
         .map((row) => row.deviceId),
@@ -282,19 +314,11 @@ export function recoveredCutoverStatus(
       reportHash: item?.payloadHash ?? null,
     };
   });
-  const saved = source.sqlite
-    .prepare('SELECT value FROM sync_meta WHERE key=?')
-    .pluck()
-    .get(`cutover.completed.${certificate.migrationId}`) as string | undefined;
-  const completed =
-    saved &&
-    required.every((id) =>
-      (
-        JSON.parse(saved) as { requiredDevices: string[] }
-      ).requiredDevices.includes(id),
-    )
-      ? saved
-      : undefined;
+  const completed = matchingAcceptance(
+    acceptedCutovers(folder, secret, binding, certificate.migrationId),
+    required,
+    retired,
+  );
   return {
     id: certificate.migrationId,
     kind: 'recovery',
@@ -314,9 +338,7 @@ export function recoveredCutoverStatus(
       source.sqlite,
       manifestKey(binding.authorityPublicKey),
     ),
-    completedAt: completed
-      ? (JSON.parse(completed) as { createdAt: string }).createdAt
-      : null,
+    completedAt: completed?.createdAt ?? null,
     detail:
       'Each predecessor is counted only after a native check of its captured or reviewed fingerprint. These authenticated reports record a past matching state; they do not prove an offline client is currently online.',
   };
@@ -334,6 +356,28 @@ export function completeRecoveredCutover(
   if (!confirmStopped)
     throw new Error(
       'Confirm all old clients are stopped and the retained accounts have been rejoined or retired.',
+    );
+  const current = recoveredCutoverStatus(source, secret);
+  if (
+    current?.peers.some(
+      (peer) => peer.retired && !retiredDevices.includes(peer.deviceId),
+    )
+  )
+    throw new Error(
+      'A retired predecessor requires a reviewed contribution before reinstatement.',
+    );
+  if (
+    current &&
+    retiredDevices.some((id) =>
+      reviewedPredecessors(
+        current.destinationFolder,
+        secret,
+        current.id,
+      ).reinstatedDevices.includes(id),
+    )
+  )
+    throw new Error(
+      'A reviewed reinstatement cannot be reversed within the same cutover. Retire this device through a new reviewed mailbox cutover.',
     );
   const status = recoveredCutoverStatus(source, secret, retiredDevices);
   if (!status || !status.canAuthorize || !status.canComplete)

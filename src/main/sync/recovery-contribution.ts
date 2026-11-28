@@ -1,3 +1,5 @@
+import { knownRelocationIds } from './cutover-acceptance';
+import { readRecoveryCertificate } from './recovery-cutover';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -383,6 +385,13 @@ export async function applyRecoveryContribution(
           fingerprint: row.rejoinFingerprint,
           groupId: row.groupId,
         }));
+        const birth = readRecoveryCertificate(folder, secret);
+        const cutoverIds = [
+          ...new Set([
+            ...(birth ? [birth.migrationId] : []),
+            ...knownRelocationIds(folder, secret, binding),
+          ]),
+        ];
         const decision = {
           version: 1,
           kind: 'reviewed-contribution',
@@ -393,6 +402,7 @@ export async function applyRecoveryContribution(
           reviewedLedgerDigest: preview.ledgerDigest,
           appliedLedgerDigest: currentLedgerProof(source.sqlite).ledgerDigest,
           predecessors,
+          cutoverIds,
           reinstatedDevices: input.allowPredecessorRejoin
             ? predecessors.map((row) => row.deviceId)
             : [],

@@ -73,7 +73,11 @@ describe('native mailbox location references', () => {
       fs.mkdirSync(folder);
       const found = resolveLocation(inspected.reference!);
       expect(found.error).toBeUndefined();
-      expect(fs.realpathSync(found.path)).toBe(fs.realpathSync(moved));
+      const actual = fs.statSync(found.path, { bigint: true });
+      const expected = fs.statSync(moved, { bigint: true });
+      const replacement = fs.statSync(folder, { bigint: true });
+      expect([actual.dev, actual.ino]).toEqual([expected.dev, expected.ino]);
+      expect(actual.ino).not.toBe(replacement.ino);
       expect(found.provider.detail).toMatch(/unverified|does not prove/);
     },
   );

@@ -24,11 +24,13 @@ const schema = z
     appliedLedgerDigest: hash,
     predecessors: z.array(predecessor).max(200),
     reinstatedDevices: z.array(z.string().min(1).max(200)).max(200),
+    cutoverIds: z.array(z.string().uuid()).max(200).optional(),
   })
   .strict();
 export function reviewedPredecessors(
   folder: string,
   secret: string,
+  cutoverId?: string,
 ): {
   predecessors: z.infer<typeof predecessor>[];
   reinstatedDevices: string[];
@@ -65,7 +67,8 @@ export function reviewedPredecessors(
     for (const id of decision.reinstatedDevices) {
       if (!decision.predecessors.some((row) => row.deviceId === id))
         throw new Error('A reinstated predecessor lacks reviewed history.');
-      reinstated.add(id);
+      if (cutoverId && decision.cutoverIds?.includes(cutoverId))
+        reinstated.add(id);
     }
   }
   return { predecessors, reinstatedDevices: [...reinstated] };

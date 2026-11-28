@@ -347,7 +347,7 @@ test('administrator moves the same mailbox and records a fresh device check thro
     .getByRole('button', { name: 'Request fresh peer checks', exact: true })
     .click();
   await expect(
-    window.getByText('Matching ledger and files', { exact: true }),
+    window.getByRole('cell', { name: /^Matching ledger and files/ }),
   ).toBeVisible();
   await window
     .getByRole('button', {
@@ -361,9 +361,13 @@ test('administrator moves the same mailbox and records a fresh device check thro
   expect(
     (await window.evaluate(() => window.api.localSyncGetConfig()))?.syncFolder,
   ).toBe(destination);
-  expect(
-    await window.evaluate(() => window.api.localSyncFindFolder()),
-  ).toMatchObject({ success: true, value: { path: destination } });
+  const found = await window.evaluate(() => window.api.localSyncFindFolder());
+  expect(found.success).toBe(true);
+  if (!found.success || !found.value.path)
+    throw new Error('The saved mailbox was not found.');
+  const actual = fs.statSync(found.value.path, { bigint: true });
+  const expected = fs.statSync(destination, { bigint: true });
+  expect([actual.dev, actual.ino]).toEqual([expected.dev, expected.ino]);
   expect(
     (await window.evaluate(() => window.api.getTransactions())).find(
       (entry) => entry.id === 'move-entry',

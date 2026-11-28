@@ -1,4 +1,10 @@
-import { setImmediate as yieldToRunner } from 'node:timers/promises';
+import { prepareRecovery, resolveRecoveryChoice } from '../recovery-session';
+import { applyRecoveryContribution } from '../recovery-contribution';
+import { reviewedPredecessors } from '../reviewed-predecessors';
+import {
+  setImmediate as yieldToRunner,
+  setTimeout as yieldReporter,
+} from 'node:timers/promises';
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -102,6 +108,9 @@ afterEach(async () => {
   vi.restoreAllMocks();
   fs.rmSync(root, { recursive: true, force: true });
   await yieldToRunner();
+  // Windows IPC and Vitest's batched reporter need a timer turn between
+  // synchronous real-crypto cases, not just a queued immediate.
+  await yieldReporter(25);
 });
 function joinedPeer(): RecoverySource {
   sync.createSnapshot();
@@ -380,5 +389,76 @@ describe('authorised mailbox relocation', { timeout: 30_000 }, () => {
     );
     expect(reports.scan(old, secret, binding)).toBe(1);
     expect(reports.latest(binding)[0].collision).toBe(true);
+  });
+  it('persists final retirements and scopes reviewed reinstatement to the known cutover', async () => {
+    const peer = joinedPeer();
+    const staged = await prepareRelocation(source, target, secret);
+    await publishRelocation(
+      source,
+      {
+        id: staged.id,
+        reviewDigest: staged.reviewDigest,
+        retiredDevices: [],
+        confirmOldClientsPaused: true,
+      },
+      secret,
+    );
+    const active = new SyncOrchestrator({
+      db: source.sqlite,
+      syncFolder: target,
+      deviceId: device(source),
+      passphrase: secret,
+    });
+    requestCutoverCheck(
+      source.sqlite,
+      target,
+      secret,
+      getFolderBinding(source.sqlite)!,
+      staged.id,
+    );
+    active.exportNow();
+    completeRelocation(source, staged.id, secret, [device(peer)], true);
+    expect(
+      relocationStatus(source, staged.id, secret).peers.find(
+        (row) => row.deviceId === device(peer),
+      )?.retired,
+    ).toBe(true);
+    expect(() => followRelocation(peer, target, secret)).toThrow('retired');
+    expect(() =>
+      completeRelocation(source, staged.id, secret, [], true),
+    ).toThrow('reviewed contribution');
+    let review = await prepareRecovery(
+      source,
+      { purpose: 'contribution', mailboxes: [], peerLedgers: [peer.dbPath] },
+      secret,
+    );
+    for (let count = 0; review.conflicts.length && count < 20; count++)
+      review = resolveRecoveryChoice(
+        source,
+        review.id,
+        review.conflicts[0].id,
+        'keep-local',
+        review.reviewDigest,
+        secret,
+      );
+    expect(review.conflicts).toEqual([]);
+    await applyRecoveryContribution(
+      source,
+      {
+        id: review.id,
+        reviewDigest: review.reviewDigest,
+        confirmReviewedChanges: true,
+        allowPredecessorRejoin: true,
+      },
+      secret,
+    );
+    expect(
+      reviewedPredecessors(target, secret, staged.id).reinstatedDevices,
+    ).toContain(device(peer));
+    expect(
+      reviewedPredecessors(target, secret, crypto.randomUUID())
+        .reinstatedDevices,
+    ).toEqual([]);
+    expect(() => followRelocation(peer, target, secret)).not.toThrow();
   });
 });

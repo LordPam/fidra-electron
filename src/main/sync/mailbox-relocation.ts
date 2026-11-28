@@ -1,3 +1,8 @@
+import {
+  acceptedCutovers,
+  acceptedRetirements,
+  matchingAcceptance,
+} from './cutover-acceptance';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,7 +30,7 @@ import {
   verifyInventory,
   type RecoveryInventory,
 } from './recovery-inventory';
-import { readRecoveryCertificate } from './recovery-cutover';
+import { recoveredCutoverStatus } from './recovery-cutover';
 import { latestCutoverCheck } from './cutover-checks';
 import { currentLedgerProof, StateReports } from './state-reports';
 import {
@@ -313,16 +318,13 @@ export async function prepareRelocation(
   const folder = currentFolder(source);
   const binding = assertFolderBinding(source.sqlite, folder);
   requireAuthority(source, binding);
-  const recovered = readRecoveryCertificate(folder, secret);
-  if (
-    recovered &&
-    !metadata(source.sqlite, `cutover.completed.${recovered.migrationId}`)
-  )
+  const recovered = recoveredCutoverStatus(source, secret);
+  if (recovered && recovered.phase !== 'complete')
     throw new Error(
       'Finish the recovered team’s predecessor checks before staging another mailbox move.',
     );
   const active = activeCutoverId(source);
-  if (active && !metadata(source.sqlite, `cutover.completed.${active}`))
+  if (active && relocationStatus(source, active, secret).phase !== 'complete')
     throw new Error(
       'Resume and complete the current mailbox move before starting another.',
     );
@@ -714,12 +716,17 @@ export function relocationStatus(
       ? binding
       : { version: 1 as const, ...journal.decision.to, root: binding.root };
   const observed = reports.latest(target);
+  const records =
+    binding.locationId === journal.decision.to.locationId
+      ? acceptedCutovers(journal.destinationFolder, secret, binding, id)
+      : [];
   const extra =
     'additionalDevices' in journal
       ? (journal.additionalDevices as string[])
       : [];
   const remembered = rememberParticipants(source, id, [
     ...journal.decision.requiredDevices,
+    ...records.flatMap((record) => record.requiredDevices),
     ...(extra ?? []),
     ...observed
       .filter(
@@ -732,12 +739,18 @@ export function relocationStatus(
   const required = remembered;
   const reinstated =
     binding.locationId === journal.decision.to.locationId
-      ? reviewedPredecessors(journal.destinationFolder, secret)
+      ? reviewedPredecessors(journal.destinationFolder, secret, id)
           .reinstatedDevices
       : [];
+
   const retired =
     retireOverride ??
-    journal.decision.retiredDevices.filter((id) => !reinstated.includes(id));
+    [
+      ...new Set([
+        ...journal.decision.retiredDevices,
+        ...acceptedRetirements(records),
+      ]),
+    ].filter((device) => !reinstated.includes(device));
   if (
     retired.some(
       (device) => !required.includes(device) || device === ownDevice(source),
@@ -786,19 +799,8 @@ export function relocationStatus(
       reportHash: item?.payloadHash ?? null,
     };
   });
-  const saved = metadata(source.sqlite, `cutover.completed.${id}`);
-  const completed =
-    saved &&
-    required.every((device) =>
-      (
-        JSON.parse(saved) as { requiredDevices: string[] }
-      ).requiredDevices.includes(device),
-    )
-      ? saved
-      : undefined;
-  const completedAt = completed
-    ? (JSON.parse(completed) as { createdAt: string }).createdAt
-    : null;
+  const completed = matchingAcceptance(records, required, retired);
+  const completedAt = completed?.createdAt ?? null;
   return {
     id,
     kind: journal.decision.kind,
@@ -846,8 +848,20 @@ export function followRelocation(
     authorityPublicKey: previous.authorityPublicKey,
     generation: previous.generation,
   });
-  if (decision.retiredDevices.includes(ownDevice(source))) {
-    const reviewed = reviewedPredecessors(destination, secret);
+  const retiredAtAcceptance = acceptedRetirements(
+    acceptedCutovers(
+      destination,
+      secret,
+      { ...previous, ...decision.to },
+      decision.id,
+    ),
+  );
+  if (
+    [...decision.retiredDevices, ...retiredAtAcceptance].includes(
+      ownDevice(source),
+    )
+  ) {
+    const reviewed = reviewedPredecessors(destination, secret, decision.id);
     if (
       !reviewed.reinstatedDevices.includes(ownDevice(source)) ||
       !reviewed.predecessors.some(
@@ -974,6 +988,27 @@ export function completeRelocation(
     );
   const binding = assertFolderBinding(source.sqlite, currentFolder(source));
   requireAuthority(source, binding);
+  const prior = relocationStatus(source, id, secret);
+  if (
+    prior.peers.some(
+      (peer) => peer.retired && !retiredDevices.includes(peer.deviceId),
+    )
+  )
+    throw new Error(
+      'A retired device requires a reviewed contribution before reinstatement.',
+    );
+  if (
+    retiredDevices.some((device) =>
+      reviewedPredecessors(
+        currentFolder(source),
+        secret,
+        id,
+      ).reinstatedDevices.includes(device),
+    )
+  )
+    throw new Error(
+      'A reviewed reinstatement cannot be reversed within the same cutover. Retire this device through a new reviewed mailbox cutover.',
+    );
   const status = relocationStatus(source, id, secret, retiredDevices);
   if (!status.canComplete)
     throw new Error(
