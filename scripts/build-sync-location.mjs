@@ -52,7 +52,7 @@ if (process.platform === 'darwin') {
       '/platform:x64',
       `/reference:${reference}`,
       `/out:${path.join(output, 'fidra-location.exe')}`,
-      'native/sync-location/location.cs',
+      path.join(root, 'native', 'sync-location', 'location.cs'),
     ],
     { stdio: 'inherit' },
   );
