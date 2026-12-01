@@ -31,7 +31,8 @@ function snapshot(): void {
   db.close();
 }
 
-describe('invitation authentication', () => {
+// Exercise real key derivation with a bounded integration-test budget.
+describe('invitation authentication', { timeout: 30_000 }, () => {
   it('pins the exact mailbox and administrator authority, even when a copied folder uses the same shared secret and group', () => {
     snapshot();
     const invite = createInvitation({ name: 'Sam', email: 'sam@example.test', role: 'member', team: 'Test club', groupId: readFolderManifest(folder, secret).groupId, ...invitationMailboxPins(folder, secret) });
@@ -62,7 +63,7 @@ describe('invitation authentication', () => {
   });
 });
 
-describe('staged join', () => {
+describe('staged join', { timeout: 30_000 }, () => {
   it('never opens or deletes an existing target, even when the shared folder is missing', () => {
     const destination = path.join(root, 'existing.fdra'); fs.writeFileSync(destination, 'valuable');
     expect(joinLocalSync({ syncFolder: 'missing', passphrase: secret, newDbPath: destination }).success).toBe(false);

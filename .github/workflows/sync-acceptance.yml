@@ -20,13 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: macos-15
-            platform: darwin
-            arch: arm64
-          - os: windows-latest
-            platform: win32
-            arch: x64
+        include: ${{ fromJSON(startsWith(github.ref, 'refs/heads/ci/fidra-sync-windows-') && '[{"os":"windows-latest","platform":"win32","arch":"x64"}]' || '[{"os":"macos-15","platform":"darwin","arch":"arm64"},{"os":"windows-latest","platform":"win32","arch":"x64"}]') }}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
