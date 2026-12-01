@@ -48,5 +48,30 @@
     "installed_version": "0.1.30",
     "preserved_source_commit": "7133310287fd78f39047a7d934cc89e213badbec",
     "accepted_run": "https://github.com/LordPam/fidra-electron/actions/runs/45698945529"
+  },
+  "publication": {
+    "release_url": "https://github.com/LordPam/fidra-electron/releases/tag/v0.1.31",
+    "tag": "v0.1.31",
+    "tag_commit": "b755e791ccdc1c74c83a44539164ebeb31c89431",
+    "published_at": "2026-12-01T20:38:46Z",
+    "public_updater_verified": true,
+    "artifacts": [
+      {
+        "platform": "darwin",
+        "arch": "arm64",
+        "version": "0.1.31",
+        "signature": "verified",
+        "sha256": "ecf0dc10870c8ca76c653d386101016a8d4e0292c364b88ffdd75dbf88aebd37",
+        "size": 122344941
+      },
+      {
+        "platform": "win32",
+        "arch": "x64",
+        "version": "0.1.31",
+        "signature": "verified",
+        "sha256": "57df876d45012966995dffc131fd5c83d3cbf1b730b358457b82a0d824cb436b",
+        "size": 146450432
+      }
+    ]
   }
 }
