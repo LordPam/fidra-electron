@@ -383,3 +383,6 @@ No stable tag, release publication or discoverable updater metadata was created.
 
 
 Upgrade compatibility: the installed 0.1.30 app includes the ledger tools from accepted commit `7133310287fd78f39047a7d934cc89e213badbec` (successful isolated run 45698945529). The release integrates that exact committed source, preserving its native approval, backup and Undo controls, rather than dropping those capabilities when updating from 0.1.30. Root workspace changes outside that accepted commit remain untouched. Combined cross-platform acceptance includes the ledger editing/cleanup scenarios as well as sync recovery.
+
+
+2026-12-01 release acceptance: exact signed CI installers are promoted from independently successful platform jobs. macOS: https://github.com/LordPam/fidra-electron/actions/runs/46169265501 at `1bff2ab71e28b4619d6886b6f591a8e3a46abecb`; Windows: https://github.com/LordPam/fidra-electron/actions/runs/46735894166 at `74d8f6dad965263390e518a4ca21c0ae8222abaf`. Git confirms all intervening differences are tests, CI selection and documentation; application/build inputs are unchanged. Both hosts pass 863 service tests, native desktop acceptance and actual signed installer replacement. Promotion retains the tested installer bytes and verifies their signatures and hashes before publication.

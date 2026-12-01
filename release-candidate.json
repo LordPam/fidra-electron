@@ -1,29 +1,44 @@
 {
   "version": "0.1.31",
-  "status": "candidate",
+  "status": "ready",
   "scope": "Local Sync protocol v2 reliability, native location recovery, reviewed contributions and coordinated cutover",
-  "outstanding": [
-    "Combined macOS and Windows acceptance for native sync recovery and the preserved installed 0.1.30 ledger tools"
-  ],
+  "outstanding": [],
   "acceptance": {
-    "commit": "50cd964393612ad8b37f9d7ceacc863a05b3f9ba",
-    "run_id": 46091031843,
-    "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/46091031843",
+    "commit": "74d8f6dad965263390e518a4ca21c0ae8222abaf",
     "result": "success",
+    "method": "Promote exact signed CI installers; production inputs match across accepted platform builds",
+    "application_inputs_unchanged_from": "1bff2ab71e28b4619d6886b6f591a8e3a46abecb",
+    "non_application_changes": [
+      ".github/workflows/sync-acceptance.yml",
+      "AGENTS.md",
+      "e2e/fixtures.ts",
+      "e2e/installed-helper.e2e.ts",
+      "src/main/sync/__tests__/invitation-join.test.ts"
+    ],
     "installer_upgrade_from": "0.1.23",
     "signed_installer_metadata_verified": true,
     "platforms": {
       "darwin-arm64": {
-        "service_tests": 784,
-        "desktop_tests": 41,
-        "artifact_id": 15241826329,
+        "commit": "1bff2ab71e28b4619d6886b6f591a8e3a46abecb",
+        "run_id": 46169265501,
+        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/46169265501",
+        "job_id": 141053710682,
+        "service_tests": 863,
+        "desktop_tests": 45,
+        "artifact_id": 15273177383,
+        "artifact_name": "fidra-sync-candidate-darwin-arm64-1bff2ab71e28b4619d6886b6f591a8e3a46abecb",
         "installer": "Fidra-macOS-arm64.dmg",
         "installer_upgrade": "success"
       },
       "win32-x64": {
-        "service_tests": 784,
-        "desktop_tests": 10,
-        "artifact_id": 15241716561,
+        "commit": "74d8f6dad965263390e518a4ca21c0ae8222abaf",
+        "run_id": 46735894166,
+        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/46735894166",
+        "job_id": 142959528973,
+        "service_tests": 863,
+        "desktop_tests": 15,
+        "artifact_id": 15536038834,
+        "artifact_name": "fidra-sync-candidate-win32-x64-74d8f6dad965263390e518a4ca21c0ae8222abaf",
         "installer": "Fidra-Windows-Setup.exe",
         "installer_upgrade": "success"
       }
