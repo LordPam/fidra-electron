@@ -36,7 +36,9 @@ export const test = base.extend<FidraFixtures>({
   userHome: async ({}, use) => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'fidra-e2e-'));
     await use(dir);
-    fs.rmSync(dir, { recursive: true, force: true });
+    // Chromium and Windows antivirus may release profile handles just after exit.
+    // Keep cleanup bounded and fail if the sandbox remains locked.
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   },
 
   mainErrors: async ({}, use) => {

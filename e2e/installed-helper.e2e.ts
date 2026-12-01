@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test, expect, assertSandboxed } from './fixtures';
@@ -48,7 +48,12 @@ test('installed Fidra refreshes the recognised helper automatically at startup',
   } finally {
     if (app.exitCode === null && app.signalCode === null && app.pid) {
       const exited = new Promise<void>((resolve) => app.once('exit', () => resolve()));
-      app.kill();
+      if (process.platform === 'win32') {
+        // Terminate only this test's process tree so Chromium utilities cannot
+        // retain the disposable profile after the parent exits.
+        try { execFileSync('taskkill', ['/PID', String(app.pid), '/T', '/F'], { stdio: 'ignore' }); }
+        catch { app.kill(); }
+      } else app.kill();
       const timer = setTimeout(() => app.kill('SIGKILL'), 3_000);
       try { await exited; } finally { clearTimeout(timer); }
     }
