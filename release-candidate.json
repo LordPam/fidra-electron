@@ -61,5 +61,30 @@
       "serial_result": "All pre-existing cases passed; two new fixture beforeEach hooks exceeded their default ten-second preparation budget (878/880 passed)",
       "resolution": "Windows service files run serially; new real CRR/encrypted fixture setup gets a separate thirty-second budget. All functional assertions and test deadlines remain unchanged; final successful job records acceptance"
     }
+  },
+  "publication": {
+    "release_url": "https://github.com/LordPam/fidra-electron/releases/tag/v0.1.32",
+    "published_at": "2026-12-06T14:31:40Z",
+    "public_updater_verified": true,
+    "artifacts": [
+      {
+        "platform": "darwin",
+        "arch": "arm64",
+        "version": "0.1.32",
+        "signature": "verified",
+        "sha256": "71d16a3b2eaef94405679b66f7ebfa1c6f4052590af70803bb83f139c27c40b1",
+        "size": 122336365
+      },
+      {
+        "platform": "win32",
+        "arch": "x64",
+        "version": "0.1.32",
+        "signature": "verified",
+        "sha256": "e5b85cda08e958dc787b543d4bb73992ed89998b3fc428bf667a3bde68bcc5ab",
+        "size": 146455552
+      }
+    ],
+    "tag": "v0.1.32",
+    "tag_commit": "d6625af842a9b658aab435096682875f04842f60"
   }
 }
