@@ -64,7 +64,9 @@ beforeEach(() => {
   add(db, 'missed'); put(old, ownId, 2, legacy(db, ownId, 2)); set(db, 'sync.sequenceNumber', '2');
   set(db, 'sync.lastExportedVersion', String(db.prepare('SELECT crsql_db_version()').pluck().get()));
   source = { sqlite: db, dbPath: file, databaseId: opened.databaseId, actorId: 'owner', actorName: 'Owner' };
-});
+// Creating two real CRR databases and encrypted history is fixture preparation,
+// separate from the functional test's unchanged 30-second deadline.
+}, 30_000);
 afterEach(async () => {
   vi.restoreAllMocks(); for (const handle of closed) if (handle.open) handle.close();
   fs.rmSync(root, { recursive: true, force: true }); await yieldToRunner();
