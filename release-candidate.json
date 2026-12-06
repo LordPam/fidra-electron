@@ -1,15 +1,65 @@
 {
   "version": "0.1.32",
-  "status": "candidate",
+  "status": "ready",
   "scope": "Repair existing team sync folder and deliver exports sent to the wrong location",
-  "outstanding": [
-    "macOS and Windows service/desktop acceptance of existing-account folder repair",
-    "actual macOS and Windows previous-version installer replacement",
-    "signed installer metadata and public updater verification"
-  ],
+  "outstanding": [],
   "compatibility": {
     "previous_release": "0.1.31",
     "preserved_source_commit": "a36f8d108d93d9523cad5c347eab540e1b1052a0",
     "existing_accounts": "Retain team, device, personnel and CRR identities; no partner backup or retirement required for folder repair"
+  },
+  "acceptance": {
+    "commit": "c4eb6ab1a0db70735e03dd5f20469a51f7f184fe",
+    "result": "success",
+    "method": "Promote exact signed installers; production inputs match across accepted platform builds",
+    "application_inputs_unchanged_from": "c275d20c88d5d21368423bdcd7ebbbc742b2b8c9",
+    "non_application_changes": [
+      "vitest.config.ts",
+      "src/main/sync/__tests__/folder-repair.test.ts"
+    ],
+    "installer_upgrade_from": "0.1.23",
+    "signed_installer_metadata_verified": true,
+    "platforms": {
+      "darwin-arm64": {
+        "commit": "c275d20c88d5d21368423bdcd7ebbbc742b2b8c9",
+        "run_id": 47655565251,
+        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/47655565251",
+        "job_id": 146101148886,
+        "service_tests": 880,
+        "desktop_tests": 46,
+        "artifact_id": 15990662796,
+        "artifact_name": "fidra-sync-candidate-darwin-arm64-c275d20c88d5d21368423bdcd7ebbbc742b2b8c9",
+        "installer": "Fidra-macOS-arm64.dmg",
+        "installer_upgrade": "success",
+        "sha256": "71d16a3b2eaef94405679b66f7ebfa1c6f4052590af70803bb83f139c27c40b1",
+        "size": 122336365,
+        "metadata_sha256": "82ff54c3e6948fd650d56e30ad4cf0b56e9104706ae4d6548da7899adc7cec4b"
+      },
+      "win32-x64": {
+        "commit": "c4eb6ab1a0db70735e03dd5f20469a51f7f184fe",
+        "run_id": 47659166955,
+        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/47659166955",
+        "job_id": 146112489592,
+        "service_tests": 880,
+        "desktop_tests": 16,
+        "artifact_id": 15992028120,
+        "artifact_name": "fidra-sync-candidate-win32-x64-c4eb6ab1a0db70735e03dd5f20469a51f7f184fe",
+        "installer": "Fidra-Windows-Setup.exe",
+        "installer_upgrade": "success",
+        "sha256": "e5b85cda08e958dc787b543d4bb73992ed89998b3fc428bf667a3bde68bcc5ab",
+        "size": 146455552,
+        "metadata_sha256": "ede5e58eae7a58a44306df2a6038bd5ae32b7dddbcd1b4220dd607d40a2298b8"
+      }
+    },
+    "initial_windows_attempt": {
+      "run_id": 47655565251,
+      "job_id": 146101148685,
+      "result": "879/880 services passed; existing relocation test exceeded 30 seconds; all 17 new repair tests passed",
+      "retry_run_id": 47656629475,
+      "retry_result": "Existing relocation and two snapshot cases exceeded deadlines with two workers (877/880 passed)",
+      "serial_run_id": 47657699824,
+      "serial_result": "All pre-existing cases passed; two new fixture beforeEach hooks exceeded their default ten-second preparation budget (878/880 passed)",
+      "resolution": "Windows service files run serially; new real CRR/encrypted fixture setup gets a separate thirty-second budget. All functional assertions and test deadlines remain unchanged; final successful job records acceptance"
+    }
   }
 }
