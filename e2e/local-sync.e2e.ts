@@ -12,8 +12,11 @@ const passphrase = 'synthetic-sync-acceptance-secret';
 
 test('administrator repairs a wrong folder through Settings while keeping the same account and device', async ({ app, window, userHome }) => {
   test.setTimeout(120_000);
-  const wrong = path.join(userHome, 'unmanaged-old-folder');
-  const shared = path.join(userHome, 'real-shared-folder');
+  // Native folder choosers resolve provider paths. Match that behavior in the
+  // synthetic dialog response instead of passing macOS /var or Windows DOS aliases.
+  const sandbox = fs.realpathSync(userHome);
+  const wrong = path.join(sandbox, 'unmanaged-old-folder');
+  const shared = path.join(sandbox, 'real-shared-folder');
   fs.mkdirSync(wrong);
   expect(await window.evaluate((folder) => window.api.folderRepairPrepare(folder), wrong)).toMatchObject({ success: false });
   expect(await window.evaluate((syncFolder) => window.api.localSyncConfigure({ syncFolder, passphrase: 'synthetic-sync-acceptance-secret' }), wrong)).toMatchObject({ success: true });
