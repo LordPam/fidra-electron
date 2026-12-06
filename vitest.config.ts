@@ -8,9 +8,10 @@ import path from 'node:path';
  */
 export default defineConfig({
   test: {
-    // Native SQLite I/O and real key derivation compete on hosted runners. Match
-    // the bounded concurrency used for local acceptance on both CI platforms.
-    maxWorkers: process.env.CI ? 2 : undefined,
+    // Hosted Windows key derivation and native I/O exceed existing per-test
+    // limits when workers contend. Keep every assertion and deadline, but run
+    // Windows files serially; macOS retains its accepted bounded concurrency.
+    maxWorkers: process.env.CI ? (process.platform === 'win32' ? 1 : 2) : undefined,
   },
   resolve: {
     alias: {
