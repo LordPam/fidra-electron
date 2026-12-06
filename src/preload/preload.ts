@@ -259,6 +259,10 @@ const api = {
     invoke('audit:getForEntity', entityId),
 
   // Local Sync
+  folderRepairLatest: (): Promise<import('../shared/sync-recovery-types').RecoveryResult<import('../shared/sync-folder-repair-types').FolderRepairPreview | null>> => invoke('localSync:folderRepairLatest'),
+  folderRepairPrepare: (folder: string): Promise<import('../shared/sync-recovery-types').RecoveryResult<import('../shared/sync-folder-repair-types').FolderRepairPreview>> => invoke('localSync:folderRepairPrepare', folder),
+  folderRepairApply: (input: import('../shared/sync-folder-repair-types').FolderRepairApply): Promise<import('../shared/sync-recovery-types').RecoveryResult<import('../shared/sync-folder-repair-types').FolderRepairPreview>> => invoke('localSync:folderRepairApply', input),
+  folderRepairClose: (): Promise<import('../shared/sync-recovery-types').RecoveryResult<null>> => invoke('localSync:folderRepairClose'),
   localSyncConfigure: (config: { syncFolder: string; passphrase: string }): Promise<{ success: boolean; error?: string }> =>
     invoke('localSync:configure', config),
   localSyncGetConfig: (): Promise<LocalSyncConfig | null> =>

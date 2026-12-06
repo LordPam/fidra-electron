@@ -19,6 +19,7 @@ import type { ThemeMode } from '../../shared/global-settings-types';
 import type { AuditLogRow } from '../../shared/ipc-types';
 import { useLocalSyncStore } from '@/stores/local-sync-store';
 import { SyncRecoveryDialog } from '@/dialogs/SyncRecoveryDialog';
+import { SyncFolderRepair } from '@/components/SyncFolderRepair';
 import { LocalSyncSetupDialog } from '@/dialogs/LocalSyncSetupDialog';
 import { BackupRestoreDialog } from '@/dialogs/BackupRestoreDialog';
 import { cn } from '@/lib/utils';
@@ -584,6 +585,7 @@ export default function SettingsView() {
                 )}
 
                 <div className="flex flex-wrap gap-2">
+                  {isAdmin && <SyncFolderRepair folder={lsSyncFolder} />}
                   <Button variant="outline" size="sm" onClick={() => setLsDialogOpen(true)}>
                     Configure
                   </Button>

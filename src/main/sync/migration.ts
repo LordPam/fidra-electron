@@ -16,7 +16,8 @@ import { findLatestSnapshot, isBundleFile, parseBundleFilename, readBundleFile }
 import { unpackBundle, BundleFormatError } from './bundle-format';
 import { BundleIntegrityError, BundleCryptoError } from './bundle-crypto';
 import { initializeDeviceIdentity } from './device-identity';
-import { bindExistingSyncFolder, readFolderManifest, assertFolderBinding } from './folder-binding';
+import { bindExistingSyncFolder, readFolderManifest, assertFolderBinding, getFolderBinding } from './folder-binding';
+import { isReviewedLegacyObject } from './folder-repair-history';
 import { DeliveryReceipts } from './delivery-receipts';
 import { CausalHistory } from './causal-history';
 import { ConflictQueue } from './conflict-queue';
@@ -197,11 +198,20 @@ function importBundlesAfterSnapshot(
       applied.assertAppliedPayload(bundle.deviceId, bundle.sequenceNumber, data);
       const unpacked = unpackBundle(data, passphrase);
       const group = db.prepare("SELECT value FROM settings WHERE key = 'localSync.groupId'").get() as { value: string } | undefined;
+      const legacy = unpacked.version !== 2 || !unpacked.groupId;
+      if (legacy) {
+        const binding = getFolderBinding(db);
+        if (!binding || !isReviewedLegacyObject(syncFolder, passphrase, binding, `sync/${path.basename(bundle.filePath)}`, data)
+          || unpacked.changesets.some((row) => typeof row.pk === 'string' && row.pk.includes('\uFFFD'))) {
+          throw new Error('Old bundle bytes are not covered by the administrator’s folder repair.');
+        }
+        unpacked.groupId ??= binding.groupId;
+      }
       if (!group || unpacked.groupId !== group.value) throw new Error('Bundle team identity is missing or different. Reviewed recovery is required.');
 
       if (isApplied.get(unpacked.bundleId)) continue;
 
-      if (unpacked.version !== 2 || unpacked.deviceId !== bundle.deviceId || unpacked.sequenceNumber !== bundle.sequenceNumber) {
+      if (unpacked.deviceId !== bundle.deviceId || unpacked.sequenceNumber !== bundle.sequenceNumber) {
         throw new Error('Bundle protocol or identity mismatch during staged onboarding.');
       }
       const filtered = unpacked.changesets.filter((row) => isImportableSyncRow(row, group.value));

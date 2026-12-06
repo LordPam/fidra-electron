@@ -10,6 +10,51 @@ import { test, expect } from './fixtures';
 
 const passphrase = 'synthetic-sync-acceptance-secret';
 
+test('administrator repairs a wrong folder through Settings while keeping the same account and device', async ({ app, window, userHome }) => {
+  test.setTimeout(120_000);
+  const wrong = path.join(userHome, 'unmanaged-old-folder');
+  const shared = path.join(userHome, 'real-shared-folder');
+  fs.mkdirSync(wrong);
+  expect(await window.evaluate((folder) => window.api.folderRepairPrepare(folder), wrong)).toMatchObject({ success: false });
+  expect(await window.evaluate((syncFolder) => window.api.localSyncConfigure({ syncFolder, passphrase: 'synthetic-sync-acceptance-secret' }), wrong)).toMatchObject({ success: true });
+  expect(await window.evaluate(() => window.api.localAuthCreateFirstAdmin({
+    name: 'Repair Admin', email: 'repair@example.test', password: 'admin-password', syncPassphrase: 'synthetic-sync-acceptance-secret',
+  }))).toMatchObject({ success: true });
+  await saveEntry(window, 'before-folder-mismatch');
+  await window.evaluate(() => window.api.localSyncExportNow());
+  fs.cpSync(wrong, shared, { recursive: true });
+  const originalManifest = fs.readFileSync(path.join(wrong, '.fidra-sync'));
+  await saveEntry(window, 'sent-to-wrong-folder');
+  await window.evaluate(() => window.api.localSyncExportNow());
+  const oldExports = fs.readdirSync(path.join(wrong, 'sync')).filter((name) => name.endsWith('.bundle'));
+  expect(oldExports.some((name) => !fs.existsSync(path.join(shared, 'sync', name)))).toBe(true);
+  const originalPath = await window.evaluate(() => window.api.getDbPath());
+  const originalDevice = (await window.evaluate(() => window.api.localSyncGetConfig()))?.deviceId;
+  await window.reload();
+  await window.locator('a[href="#/settings"]').click();
+  await window.getByRole('button', { name: 'Repair sync folder', exact: true }).click();
+  const dialog = window.getByRole('dialog', { name: 'Repair sync folder', exact: true });
+  await expect(dialog).toBeVisible();
+  await app.evaluate(({ dialog: nativeDialog }, selected) => {
+    nativeDialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] });
+  }, shared);
+  await dialog.getByRole('button', { name: 'Choose shared folder', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Check folder and missing exports', exact: true }).click();
+  await expect(dialog.getByText('Existing team verified', { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/retire/i)).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Copy missing exports and reconnect', exact: true })).toBeDisabled();
+  await dialog.getByLabel('This is the same shared OneDrive folder used by my team.', { exact: true }).check();
+  await dialog.getByRole('button', { name: 'Copy missing exports and reconnect', exact: true }).click();
+  await expect(dialog.getByText('Folder repaired. This account is connected to the selected team folder.', { exact: true })).toBeVisible();
+  expect(await window.evaluate(() => window.api.getDbPath())).toBe(originalPath);
+  expect(await window.evaluate(() => window.api.localSyncGetConfig())).toMatchObject({ deviceId: originalDevice, syncFolder: shared });
+  expect((await window.evaluate(() => window.api.getTransactions())).find((entry) => entry.id === 'sent-to-wrong-folder')?.amount).toBe('19.50');
+  expect(fs.readFileSync(path.join(shared, '.fidra-sync'))).toEqual(originalManifest);
+  for (const name of oldExports) expect(fs.readFileSync(path.join(shared, 'sync', name))).toEqual(fs.readFileSync(path.join(wrong, 'sync', name)));
+  expect((await window.evaluate(() => window.api.localSyncGetStatus())).delivery.folderBound).toBe(true);
+  await dialog.getByRole('button', { name: 'Close', exact: true }).first().click();
+});
+
 async function saveEntry(window: Page, id: string): Promise<void> {
   const row: TransactionRow = {
     id,

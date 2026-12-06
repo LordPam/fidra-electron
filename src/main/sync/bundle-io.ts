@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isReviewedLegacyObject } from './folder-repair-history';
+import { readFolderManifest } from './folder-binding';
 import { randomUUID, createHash } from 'node:crypto';
 import { bundleFileName, unpackBundle, serializeChangesetRow } from './bundle-format';
 import { contextCovers, contextIncludes, assertSnapshotCausalContext } from './causal-context';
@@ -221,7 +223,14 @@ export function findLatestSnapshot(
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 150 * 1024 * 1024) throw new Error('Invalid snapshot file. Review is required.');
     const bytes = readSnapshotFile(filePath);
     const digest = createHash('sha256').update(bytes).digest('hex');
-    if (!entry.endsWith(`_${digest}${SNAPSHOT_EXT}`)) throw new Error('Legacy or incomplete snapshot needs reviewed recovery.');
+    if (!entry.endsWith(`_${digest}${SNAPSHOT_EXT}`)) {
+      const manifest = readFolderManifest(syncFolder, passphrase);
+      if (manifest.groupId === expectedGroupId && isReviewedLegacyObject(syncFolder, passphrase,
+        { groupId: manifest.groupId, authorityPublicKey: manifest.authorityPublicKey,
+          manifestHash: createHash('sha256').update(fs.readFileSync(path.join(syncFolder, '.fidra-sync'))).digest('hex') },
+        `snapshots/${entry}`, bytes)) continue;
+      throw new Error('Legacy or incomplete snapshot needs reviewed recovery.');
+    }
     const bundle = unpackBundle(bytes, passphrase);
     if (bundle.version !== 2 || bundle.groupId !== expectedGroupId || bundle.deviceId !== parsed.deviceId
       || bundle.snapshotGeneration !== parsed.sequenceNumber || !bundle.causalState || !bundle.observedBundles

@@ -1,77 +1,15 @@
 {
-  "version": "0.1.31",
-  "status": "ready",
-  "scope": "Local Sync protocol v2 reliability, native location recovery, reviewed contributions and coordinated cutover",
-  "outstanding": [],
-  "acceptance": {
-    "commit": "74d8f6dad965263390e518a4ca21c0ae8222abaf",
-    "result": "success",
-    "method": "Promote exact signed CI installers; production inputs match across accepted platform builds",
-    "application_inputs_unchanged_from": "1bff2ab71e28b4619d6886b6f591a8e3a46abecb",
-    "non_application_changes": [
-      ".github/workflows/sync-acceptance.yml",
-      "AGENTS.md",
-      "e2e/fixtures.ts",
-      "e2e/installed-helper.e2e.ts",
-      "src/main/sync/__tests__/invitation-join.test.ts"
-    ],
-    "installer_upgrade_from": "0.1.23",
-    "signed_installer_metadata_verified": true,
-    "platforms": {
-      "darwin-arm64": {
-        "commit": "1bff2ab71e28b4619d6886b6f591a8e3a46abecb",
-        "run_id": 46169265501,
-        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/46169265501",
-        "job_id": 141053710682,
-        "service_tests": 863,
-        "desktop_tests": 45,
-        "artifact_id": 15273177383,
-        "artifact_name": "fidra-sync-candidate-darwin-arm64-1bff2ab71e28b4619d6886b6f591a8e3a46abecb",
-        "installer": "Fidra-macOS-arm64.dmg",
-        "installer_upgrade": "success"
-      },
-      "win32-x64": {
-        "commit": "74d8f6dad965263390e518a4ca21c0ae8222abaf",
-        "run_id": 46735894166,
-        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/46735894166",
-        "job_id": 142959528973,
-        "service_tests": 863,
-        "desktop_tests": 15,
-        "artifact_id": 15536038834,
-        "artifact_name": "fidra-sync-candidate-win32-x64-74d8f6dad965263390e518a4ca21c0ae8222abaf",
-        "installer": "Fidra-Windows-Setup.exe",
-        "installer_upgrade": "success"
-      }
-    }
-  },
+  "version": "0.1.32",
+  "status": "candidate",
+  "scope": "Repair existing team sync folder and deliver exports sent to the wrong location",
+  "outstanding": [
+    "macOS and Windows service/desktop acceptance of existing-account folder repair",
+    "actual macOS and Windows previous-version installer replacement",
+    "signed installer metadata and public updater verification"
+  ],
   "compatibility": {
-    "installed_version": "0.1.30",
-    "preserved_source_commit": "7133310287fd78f39047a7d934cc89e213badbec",
-    "accepted_run": "https://github.com/LordPam/fidra-electron/actions/runs/45698945529"
-  },
-  "publication": {
-    "release_url": "https://github.com/LordPam/fidra-electron/releases/tag/v0.1.31",
-    "tag": "v0.1.31",
-    "tag_commit": "b755e791ccdc1c74c83a44539164ebeb31c89431",
-    "published_at": "2026-12-01T20:38:46Z",
-    "public_updater_verified": true,
-    "artifacts": [
-      {
-        "platform": "darwin",
-        "arch": "arm64",
-        "version": "0.1.31",
-        "signature": "verified",
-        "sha256": "ecf0dc10870c8ca76c653d386101016a8d4e0292c364b88ffdd75dbf88aebd37",
-        "size": 122344941
-      },
-      {
-        "platform": "win32",
-        "arch": "x64",
-        "version": "0.1.31",
-        "signature": "verified",
-        "sha256": "57df876d45012966995dffc131fd5c83d3cbf1b730b358457b82a0d824cb436b",
-        "size": 146450432
-      }
-    ]
+    "previous_release": "0.1.31",
+    "preserved_source_commit": "a36f8d108d93d9523cad5c347eab540e1b1052a0",
+    "existing_accounts": "Retain team, device, personnel and CRR identities; no partner backup or retirement required for folder repair"
   }
 }

@@ -72,6 +72,7 @@ export function getFolderBinding(db: Database.Database): FolderBinding | null {
  * This proves continuity of a selected local folder, not provider/cloud delivery.
  */
 export function assertFolderIdentity(db: Database.Database, folder: string): FolderBinding {
+  if (readMeta(db, 'folder.repair.pending')) throw new Error('Sync folder repair is pending. Open Repair sync folder to resume copying; local work is retained.');
   if (readMeta(db, 'recovery.published')) throw new Error('This ledger was replaced by reviewed recovery. Its old sync transport is paused; open the recovered account. Local changes remain on this device.');
   if (readMeta(db, 'recovery.rejoined') || readMeta(db, 'recovery.rejoinPending')) throw new Error('This predecessor account is paused after joining a recovered team. Open the joined account; retain this original for any later contribution review.');
   if (readMeta(db, 'recovery.pending')) throw new Error('Reviewed recovery reached its final commit. Old transport is paused; resume the saved recovery review to finish. Local work remains available.');

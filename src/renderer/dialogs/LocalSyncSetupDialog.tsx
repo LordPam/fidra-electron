@@ -18,6 +18,7 @@ import { useAuthStore } from '@/stores/auth-store';
 import { formatRelativeTime } from '@/lib/format';
 import { SyncCutoverPanel } from '@/components/SyncCutoverPanel';
 import { SyncLocationRecovery } from '@/components/SyncLocationRecovery';
+import { SyncFolderRepair } from '@/components/SyncFolderRepair';
 import { SyncDeliveryDetails } from '@/components/SyncDeliveryDetails';
 import type { PersonnelRecord, PersonnelRole } from '../../shared/auth-types';
 
@@ -321,6 +322,7 @@ export function LocalSyncSetupDialog({ open, onOpenChange }: LocalSyncSetupDialo
           </DialogHeader>
 
           <div className="space-y-3">
+            {isAdmin && <SyncFolderRepair folder={syncFolder} />}
             <SyncLocationRecovery folder={syncFolder} />
             <SyncCutoverPanel isAdmin={isAdmin} />
             <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 text-sm items-center">

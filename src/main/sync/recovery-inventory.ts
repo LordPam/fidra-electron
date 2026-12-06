@@ -39,7 +39,7 @@ function collect(folder: string): { path: string; relative: string; kind: Recove
       if (!entry.isFile()) throw new Error(`A mailbox object is not a regular file: ${relative}`);
       const kind = entry.name.endsWith('.bundle') ? 'bundle' : entry.name.endsWith('.snapshot') ? 'snapshot'
         : relative.split(path.sep)[0] === 'attachments' ? 'attachment' : 'metadata';
-      if (depth === 0 && kind === 'metadata' && entry.name !== '.fidra-sync' && !entry.name.startsWith('.fidra-cutover-')) continue;
+      if (depth === 0 && kind === 'metadata' && entry.name !== '.fidra-sync' && !entry.name.startsWith('.fidra-cutover-') && !entry.name.startsWith('.fidra-folder-repair-')) continue;
       files.push({ path: file, relative, kind });
       if (files.length > 100_000) throw new Error('The mailbox contains too many objects for one recovery stage.');
     }

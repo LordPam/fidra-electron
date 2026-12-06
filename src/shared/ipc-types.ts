@@ -608,6 +608,10 @@ export interface IpcChannels {
   'localSync:inspectLocation': { args: [string]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-location-types').SyncLocationInfo> };
   'localSync:findFolder': { args: []; result: import('./sync-recovery-types').RecoveryResult<import('./sync-location-types').SyncLocationInfo> };
   'localSync:recoveryList': { args: []; result: import('./sync-recovery-types').RecoveryResult<{ id: string; createdAt: string; phase: string }[]> };
+  'localSync:folderRepairLatest': { args: []; result: import('./sync-recovery-types').RecoveryResult<import('./sync-folder-repair-types').FolderRepairPreview | null> };
+  'localSync:folderRepairPrepare': { args: [string]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-folder-repair-types').FolderRepairPreview> };
+  'localSync:folderRepairApply': { args: [import('./sync-folder-repair-types').FolderRepairApply]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-folder-repair-types').FolderRepairPreview> };
+  'localSync:folderRepairClose': { args: []; result: import('./sync-recovery-types').RecoveryResult<null> };
   'localSync:recoveryPrepare': { args: [import('./sync-recovery-types').RecoveryPrepareInput]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-recovery-types').RecoveryPreview> };
   'localSync:recoveryPreview': { args: [string]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-recovery-types').RecoveryPreview> };
   'localSync:recoveryResolve': { args: [{ id: string; conflictId: string; choice: 'keep-local' | 'accept-remote' | 'delete-both'; reviewDigest: string }]; result: import('./sync-recovery-types').RecoveryResult<import('./sync-recovery-types').RecoveryPreview> };

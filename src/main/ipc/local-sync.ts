@@ -1,3 +1,4 @@
+import { registerFolderRepairHandlers } from './sync-folder-repair';
 import { registerCutoverHandlers } from './sync-cutover';
 import { preparePredecessorJoin,attachPredecessorJoin,finishPredecessorJoin,type RejoinPlan } from '../sync/recovery-rejoin';
 import { registerRecoveryHandlers } from './sync-recovery';
@@ -31,7 +32,60 @@ import { SessionStore, dbPathToSessionId } from '../services/session-store';
 const SETTING_SYNC_FOLDER = 'localSync.syncFolder';
 const SETTING_PASSPHRASE = 'localSync.passphrase';
 
+function startSelectedSync(ctx: ReturnType<typeof resolveContext>, syncFolder: string): void {
+  const identity = getDeviceIdentity(ctx.sqlite);
+  if (!identity || !ctx.localSyncPassphrase) throw new Error('Sign in before reconnecting Local Sync.');
+  // Stop any existing orchestrator
+  if (ctx.localSyncOrchestrator) {
+    ctx.localSyncOrchestrator.stop();
+  }
+
+  const orchestrator = new SyncOrchestrator({
+    db: ctx.sqlite,
+    syncFolder,
+    passphrase: ctx.localSyncPassphrase,
+    deviceId: identity.deviceId,
+    dbPath: ctx.dbPath,
+    databaseId: ctx.databaseId,
+    personName: ctx.localAuthPersonnel?.name ?? undefined,
+    onDataChanged: (tables) => {
+      ctx.checkPersonnelSurvival(tables);
+      ctx.sendToRenderer('localSync:dataChanged', { tables });
+    },
+    onConflictsDetected: (count) => {
+      ctx.sendToRenderer('localSync:conflictsDetected', { count });
+    },
+    onStatusChanged: (status) => {
+      const fullStatus: LocalSyncStatus = {
+        enabled: true,
+        state: status.state,
+        lastExportAt: status.lastExportAt,
+        lastImportAt: status.lastImportAt,
+        pendingConflicts: status.pendingConflicts,
+        lastError: status.lastError,
+        syncFolder,
+        staleReason: status.staleReason,
+        delivery: status.delivery,
+      };
+      ctx.sendToRenderer('localSync:statusChanged', fullStatus);
+    },
+    onError: (message) => {
+      ctx.sendToRenderer('localSync:error', { message });
+    },
+    onImportSummary: (notification: ImportNotification) => {
+      if (notification.isStartupCatchup && notification.summaries.length > 0) {
+        ctx.pendingStartupSummary = notification;
+      }
+      ctx.sendToRenderer('localSync:importSummary', notification);
+    },
+  });
+
+  ctx.localSyncOrchestrator = orchestrator;
+  orchestrator.start();
+}
+
 export function registerLocalSyncHandlers(): void {
+  registerFolderRepairHandlers((event, folder) => startSelectedSync(resolveContext(event), folder));
   registerRecoveryHandlers();
   registerCutoverHandlers();
   // ─── localSync:configure ──────────────────────────────────────────
@@ -193,7 +247,7 @@ export function registerLocalSyncHandlers(): void {
     try {
       // Initialize CRR tables (idempotent)
       initializeCrr(ctx.sqlite);
-      const identity = initializeDeviceIdentity(ctx.sqlite, os.hostname());
+      initializeDeviceIdentity(ctx.sqlite, os.hostname());
 
       // An explicit reconnect may rebind the same authenticated mailbox at a
       // new local path. It cannot initialize a new or unrelated organisation.
@@ -202,53 +256,7 @@ export function registerLocalSyncHandlers(): void {
       // Save the sync folder setting (passphrase stays key-wrapped in personnel)
       ctx.settingsRepo.setSetting(SETTING_SYNC_FOLDER, syncFolder, 'device');
 
-      // Stop any existing orchestrator
-      if (ctx.localSyncOrchestrator) {
-        ctx.localSyncOrchestrator.stop();
-      }
-
-      const orchestrator = new SyncOrchestrator({
-        db: ctx.sqlite,
-        syncFolder,
-        passphrase: ctx.localSyncPassphrase,
-        deviceId: identity.deviceId,
-        dbPath: ctx.dbPath,
-        databaseId: ctx.databaseId,
-        personName: ctx.localAuthPersonnel?.name ?? undefined,
-        onDataChanged: (tables) => {
-          ctx.checkPersonnelSurvival(tables);
-          ctx.sendToRenderer('localSync:dataChanged', { tables });
-        },
-        onConflictsDetected: (count) => {
-          ctx.sendToRenderer('localSync:conflictsDetected', { count });
-        },
-        onStatusChanged: (status) => {
-          const fullStatus: LocalSyncStatus = {
-            enabled: true,
-            state: status.state,
-            lastExportAt: status.lastExportAt,
-            lastImportAt: status.lastImportAt,
-            pendingConflicts: status.pendingConflicts,
-            lastError: status.lastError,
-            syncFolder,
-            staleReason: status.staleReason,
-            delivery: status.delivery,
-          };
-          ctx.sendToRenderer('localSync:statusChanged', fullStatus);
-        },
-        onError: (message) => {
-          ctx.sendToRenderer('localSync:error', { message });
-        },
-        onImportSummary: (notification: ImportNotification) => {
-          if (notification.isStartupCatchup && notification.summaries.length > 0) {
-            ctx.pendingStartupSummary = notification;
-          }
-          ctx.sendToRenderer('localSync:importSummary', notification);
-        },
-      });
-
-      ctx.localSyncOrchestrator = orchestrator;
-      orchestrator.start();
+      startSelectedSync(ctx, syncFolder);
 
       return { success: true };
     } catch (e) {

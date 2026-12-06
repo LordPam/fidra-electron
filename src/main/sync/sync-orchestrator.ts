@@ -36,6 +36,7 @@ import { ConflictQueue } from './conflict-queue';
 import { AppliedBundles } from './applied-bundles';
 import { OutboundBundles } from './outbound-bundles';
 import { version as appVersion } from '../../../package.json';
+import { isReviewedLegacyObject } from './folder-repair-history';
 import { publishContributionReceipts } from './contribution-receipts';
 import { StateReports } from './state-reports';
 import { assertFolderBinding, getFolderBinding, enrichBoundLocation } from './folder-binding';
@@ -793,7 +794,19 @@ export class SyncOrchestrator {
   private unpackAndValidate(data: Buffer, filePath: string): UnpackedBundle | null {
     try {
       const unpacked = unpackBundle(data, this.passphrase);
-      if (unpacked.version !== 2) throw new BundleFormatError('Legacy protocol requires reviewed recovery; upgrade all peers before reconnecting.');
+      if (unpacked.version !== 2 || !unpacked.groupId) {
+        const binding = getFolderBinding(this.db);
+        if (!binding || !isReviewedLegacyObject(this.syncFolder, this.passphrase, binding,
+          `sync/${path.basename(filePath)}`, data)) {
+          throw new BundleFormatError('Old sync history needs Repair sync folder. Only administrator-verified exports can be replayed.');
+        }
+        if (unpacked.changesets.some((row) => typeof row.pk === 'string' && row.pk.includes('\uFFFD'))) {
+          throw new BundleFormatError('An old export lost primary-key bytes. Preserve it for history recovery.');
+        }
+        // This binds only the exact legacy ciphertext authenticated and signed
+        // in the repair review. It grants no exception to the financial merge gate.
+        unpacked.groupId ??= binding.groupId;
+      }
 
       // Check schema version
       if (unpacked.schemaVersion !== CRR_SCHEMA_VERSION) {
