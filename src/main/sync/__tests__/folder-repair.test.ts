@@ -21,10 +21,12 @@ import { isReviewedLegacyObject } from '../folder-repair-history';
 import { createSnapshot } from '../compaction';
 import { joinLocalSync } from '../migration';
 import type { FolderRepairPreview } from '../../../shared/sync-folder-repair-types';
+import { hashPassword, wrapPassphrase, verifyPassword } from '../key-wrap';
 
 let root: string; let source: RecoverySource; let db: Database.Database; let peer: Database.Database;
 let old: string; let shared: string; let ownId: string; let peerId: string; let group: string;
 let closed: Database.Database[];
+let preserveNativeFixture = false;
 const secret = 'synthetic-folder-repair-secret';
 const set = (database: Database.Database, key: string, value: string) => database.prepare('INSERT INTO sync_meta(key,value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value);
 const setting = (database: Database.Database, key: string, value: string, scope = 'device') => database.prepare('INSERT INTO settings(key,value,scope) VALUES (?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,scope=excluded.scope').run(key, value, scope);
@@ -48,14 +50,20 @@ const apply = (value: FolderRepairPreview) => applyFolderRepair(source, { id: va
 function reopen(): void {
   db.close(); const next = openDatabase(source.dbPath); db = next.db; closed.push(db); source = { ...source, sqlite: db };
 }
-beforeEach(() => {
+beforeEach(({ task }) => {
+  preserveNativeFixture = false;
+  const legacyTeam = task.name.startsWith('legacy team without');
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'fidra-folder-repair-')));
   vi.spyOn(os, 'homedir').mockReturnValue(root);
   old = path.join(root, 'wrong-local-folder'); shared = path.join(root, 'actual-shared-folder'); fs.mkdirSync(old); fs.mkdirSync(shared);
   ownId = crypto.randomUUID(); peerId = crypto.randomUUID(); group = crypto.randomUUID(); closed = [];
   const file = path.join(root, 'owner.fdra'); const opened = openDatabase(file); db = opened.db; closed.push(db); initializeCrr(db);
-  set(db, 'device.id', ownId); setting(db, 'localSync.groupId', group, 'org'); setting(db, 'localSync.syncFolder', old);
+  set(db, 'device.id', ownId); if (!legacyTeam) setting(db, 'localSync.groupId', group, 'org'); setting(db, 'localSync.syncFolder', old);
   db.prepare("INSERT INTO personnel(id,name,email,role,password_hash,device_id) VALUES ('owner','Owner','owner@example.test','admin','hash',?),('partner','Partner','partner@example.test','member','hash',?)").run(ownId, peerId);
+  if (task.name.includes('native acceptance fixture')) {
+    const wrapped = wrapPassphrase(secret, 'admin-password');
+    db.prepare('UPDATE personnel SET password_hash=?,encrypted_passphrase=?,passphrase_salt=?').run(hashPassword('admin-password'), wrapped.encrypted, wrapped.salt);
+  }
   db.prepare("INSERT INTO sheets(id,name) VALUES ('general','General')").run(); add(db, 'existing');
   peer = openDatabase(path.join(root, 'partner.fdra')).db; closed.push(peer); initializeCrr(peer);
   copyChanges(peer, currentChanges(db).filter(isOrgChangeset)); set(peer, 'device.id', peerId); setting(peer, 'localSync.syncFolder', shared);
@@ -69,10 +77,84 @@ beforeEach(() => {
 }, 30_000);
 afterEach(async () => {
   vi.restoreAllMocks(); for (const handle of closed) if (handle.open) handle.close();
-  fs.rmSync(root, { recursive: true, force: true }); await yieldToRunner();
+  if (!preserveNativeFixture) fs.rmSync(root, { recursive: true, force: true }); await yieldToRunner();
 });
 
 describe('repair an existing team folder without replacing accounts', { timeout: 30_000 }, () => {
+  test('legacy team without a group ID repairs and reconnects the stale member in place with future two-way sync', async () => {
+    const before = readLedgerState(db); const peerSite = peer.prepare('SELECT hex(crsql_site_id())').pluck().get();
+    const first = await prepareFolderRepair(source, shared, secret);
+    expect(db.prepare("SELECT value FROM settings WHERE key='localSync.groupId'").get()).toBeUndefined();
+    const review = await prepareFolderRepair(source, shared, secret); expect(review.groupId).toBe(first.groupId);
+    await apply(review);
+    expect(readLedgerState(db).transactions).toEqual(before.transactions); expect(readLedgerState(db).personnel).toEqual(before.personnel);
+    expect(() => bindExistingSyncFolder(peer, shared, secret)).toThrow(/does not match/);
+    bindExistingSyncFolder(peer, shared, secret, { allowLegacyIdentityUpgrade: true });
+    expect(peer.prepare("SELECT value FROM settings WHERE key='localSync.groupId'").pluck().get()).toBe(review.groupId);
+    expect(peer.prepare('SELECT hex(crsql_site_id())').pluck().get()).toBe(peerSite);
+    const remote = new SyncOrchestrator({ db: peer, syncFolder: shared, deviceId: peerId, passphrase: secret });
+    expect(remote.importAll().conflictsQueued).toBe(0); expect(peer.prepare("SELECT amount FROM transactions WHERE id='missed'").pluck().get()).toBe('25.00');
+    add(peer, 'after-legacy-upgrade'); remote.exportNow();
+    const local = new SyncOrchestrator({ db, syncFolder: shared, deviceId: ownId, passphrase: secret });
+    expect(local.importAll().conflictsQueued).toBe(0); expect(db.prepare("SELECT 1 FROM transactions WHERE id='after-legacy-upgrade'").get()).toBeDefined();
+    expect(peer.prepare("SELECT value FROM sync_meta WHERE key='device.id'").pluck().get()).toBe(peerId);
+  });
+  test('legacy team without a group ID refuses unrelated history encrypted with the same passphrase', async () => {
+    fs.rmSync(shared, { recursive: true }); fs.mkdirSync(shared);
+    const foreign = openDatabase(path.join(root, 'foreign.fdra')).db; closed.push(foreign); initializeCrr(foreign);
+    const foreignId = crypto.randomUUID(); put(shared, foreignId, 1, legacy(foreign, foreignId, 1));
+    await expect(prepareFolderRepair(source, shared, secret)).rejects.toThrow(/does not establish/);
+    expect(fs.existsSync(path.join(shared, '.fidra-sync'))).toBe(false);
+  });
+  test('legacy team without a group ID cannot adopt a changed reviewed export', async () => {
+    const review = await prepareFolderRepair(source, shared, secret); await apply(review);
+    fs.writeFileSync(path.join(shared, 'sync', bundleFileName(ownId, 1)), legacy(db, ownId, 1));
+    expect(() => bindExistingSyncFolder(peer, shared, secret, { allowLegacyIdentityUpgrade: true })).toThrow(/export changed/);
+    expect(peer.prepare("SELECT value FROM settings WHERE key='localSync.groupId'").get()).toBeUndefined();
+  });
+  test('legacy team without a group ID rejects an upgrade certificate forged with only the shared secret', async () => {
+    const review = await prepareFolderRepair(source, shared, secret); await apply(review);
+    const file = path.join(shared, fs.readdirSync(shared).find((name) => name.startsWith('.fidra-folder-repair-'))!);
+    const envelope = JSON.parse(verifyAndDecrypt(fs.readFileSync(file), secret).toString('utf8'));
+    envelope.signature = crypto.randomBytes(64).toString('base64');
+    fs.writeFileSync(file, encryptAndSign(Buffer.from(JSON.stringify(envelope)), secret));
+    expect(() => bindExistingSyncFolder(peer, shared, secret, { allowLegacyIdentityUpgrade: true })).toThrow(/not signed/);
+    expect(peer.prepare("SELECT value FROM settings WHERE key='localSync.groupId'").get()).toBeUndefined();
+  });
+  test('legacy team without a group ID can prove its own original site and cannot rewind its counter', async () => {
+    peer.prepare('DELETE FROM applied_bundles').run();
+    put(shared, peerId, 1, legacy(peer, peerId, 1)); set(peer, 'sync.sequenceNumber', '1');
+    const review = await prepareFolderRepair(source, shared, secret); await apply(review);
+    bindExistingSyncFolder(peer, shared, secret, { allowLegacyIdentityUpgrade: true });
+    expect(getFolderBinding(peer)?.groupId).toBe(review.groupId);
+  });
+  test('legacy team without a group ID refuses a copy behind its own certified exports', async () => {
+    put(shared, peerId, 2, legacy(peer, peerId, 2)); set(peer, 'sync.sequenceNumber', '1');
+    const review = await prepareFolderRepair(source, shared, secret); await apply(review);
+    expect(() => bindExistingSyncFolder(peer, shared, secret, { allowLegacyIdentityUpgrade: true })).toThrow(/behind its own/);
+    expect(peer.prepare("SELECT value FROM settings WHERE key='localSync.groupId'").get()).toBeUndefined();
+  });
+  test('legacy team without a group ID does not replace another saved team identity', async () => {
+    const review = await prepareFolderRepair(source, shared, secret); await apply(review);
+    const other = crypto.randomUUID(); setting(peer, 'localSync.groupId', other, 'org');
+    expect(() => bindExistingSyncFolder(peer, shared, secret, { allowLegacyIdentityUpgrade: true })).toThrow(/does not match/);
+    expect(peer.prepare("SELECT value FROM settings WHERE key='localSync.groupId'").pluck().get()).toBe(other);
+  });
+  test('legacy team without a group ID accepts original receipt metadata without payload hashes', async () => {
+    peer.exec('ALTER TABLE applied_bundles DROP COLUMN payload_hash');
+    const review = await prepareFolderRepair(source, shared, secret); await apply(review);
+    bindExistingSyncFolder(peer, shared, secret, { allowLegacyIdentityUpgrade: true });
+    expect(getFolderBinding(peer)?.groupId).toBe(review.groupId);
+  });
+  test('legacy team without a group ID retains native sign-in in the native acceptance fixture', () => {
+    expect(db.prepare("SELECT value FROM settings WHERE key='localSync.groupId'").get()).toBeUndefined();
+    expect(verifyPassword('admin-password', db.prepare("SELECT password_hash FROM personnel WHERE id='owner'").pluck().get() as string)).toBe(true);
+    if (process.env.CI) {
+      const output = path.join(process.cwd(), 'out', 'legacy-team-e2e'); fs.mkdirSync(output, { recursive: true });
+      fs.writeFileSync(path.join(output, 'fixture.json'), JSON.stringify({ dbPath: source.dbPath, peerDbPath: path.join(root, 'partner.fdra'), old, shared, ownId, peerId }));
+      preserveNativeFixture = true;
+    }
+  });
   test('replays already-exported legacy changes to a stale peer, preserving identities and future two-way sync', async () => {
     const before = readLedgerState(db); const oldBytes = fs.readFileSync(path.join(old, 'sync', bundleFileName(ownId, 2)));
     const review = await prepareFolderRepair(source, shared, secret);

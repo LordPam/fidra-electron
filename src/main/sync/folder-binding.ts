@@ -8,6 +8,7 @@ import { assertSyncRootExists } from './bundle-io';
 import { cutoverMarkerName } from './cutover-protocol';
 import { inspectLocation, resolveLocation, assertProviderContinuity, providerEvidenceSchema, locationReferenceSchema } from './location-reference';
 import { ensureOrganisationAuthority } from './organisation-authority';
+import { verifyLegacyTeamUpgrade } from './legacy-team-identity';
 
 const MANIFEST = '.fidra-sync';
 const BINDING_KEY = 'folder.binding.v1';
@@ -102,14 +103,16 @@ export function assertFolderBinding(db: Database.Database, folder: string): Fold
 }
 
 /** Explicit reconnect only. Neither a matching name nor knowledge of a key adopts a team. */
-export function bindExistingSyncFolder(db: Database.Database, folder: string, passphrase: string): FolderBinding {
+export function bindExistingSyncFolder(db: Database.Database, folder: string, passphrase: string, options: { allowLegacyIdentityUpgrade?: boolean } = {}): FolderBinding {
   const identity = rootIdentity(folder);
   const { manifest, digest } = readManifestData(folder, passphrase);
   const expectedGroup = groupId(db);
-  if (!expectedGroup || manifest.groupId !== expectedGroup) {
+  const previous = getFolderBinding(db);
+  if (!expectedGroup && !previous && options.allowLegacyIdentityUpgrade) {
+    verifyLegacyTeamUpgrade(db, folder, passphrase, { groupId: manifest.groupId, manifestHash: digest, authorityPublicKey: manifest.authorityPublicKey });
+  } else if (!expectedGroup || manifest.groupId !== expectedGroup) {
     throw new Error('This folder does not match this ledger’s team. Join through a verified team invitation.');
   }
-  const previous = getFolderBinding(db);
   if (previous && (previous.groupId !== manifest.groupId || previous.locationId !== manifest.locationId)) {
     throw new Error('This is a different team mailbox. An organisation relocation requires reviewed recovery.');
   }
@@ -123,7 +126,10 @@ export function bindExistingSyncFolder(db: Database.Database, folder: string, pa
     root: identity, manifestHash: digest, reference: location.reference, provider: location.provider,
     authorityPublicKey: manifest.authorityPublicKey, generation: manifest.generation, migrationId: manifest.migrationId,
   };
-  writeMeta(db, BINDING_KEY, JSON.stringify(binding));
+  db.transaction(() => {
+    if (!expectedGroup) db.prepare("INSERT INTO settings(key,value,scope) VALUES ('localSync.groupId',?,'org')").run(manifest.groupId);
+    writeMeta(db, BINDING_KEY, JSON.stringify(binding));
+  }).immediate();
   return binding;
 }
 

@@ -251,7 +251,7 @@ export function registerLocalSyncHandlers(): void {
 
       // An explicit reconnect may rebind the same authenticated mailbox at a
       // new local path. It cannot initialize a new or unrelated organisation.
-      bindExistingSyncFolder(ctx.sqlite, syncFolder, ctx.localSyncPassphrase);
+      bindExistingSyncFolder(ctx.sqlite, syncFolder, ctx.localSyncPassphrase, { allowLegacyIdentityUpgrade: true });
 
       // Save the sync folder setting (passphrase stays key-wrapped in personnel)
       ctx.settingsRepo.setSetting(SETTING_SYNC_FOLDER, syncFolder, 'device');

@@ -12,6 +12,7 @@ import { inventoryMailboxes, verifyInventory, type RecoveryInventory } from './r
 import { getFolderBinding, readFolderManifest, encodeFolderManifest, bindExistingSyncFolder, assertFolderBinding } from './folder-binding';
 import { ensureOrganisationAuthority, signOrganisationDecision, hasOrganisationAuthority } from './organisation-authority';
 import { repairHistorySchema, REPAIR_HISTORY_PREFIX } from './folder-repair-history';
+import { isKnownLegacyHistory } from './legacy-team-identity';
 import { assertSyncRootExists, ensureSyncSubdirectory } from './bundle-io';
 import { writeImmutableRoot, cutoverMarkerName } from './cutover-protocol';
 import { attachmentFileName, decodeAttachmentBytes } from './attachment-transport';
@@ -28,6 +29,7 @@ interface Journal {
   id: string; phase: FolderRepairPreview['phase']; sourceDbPath: string;
   sourceFingerprint: string; sourceFolder: string; destinationFolder: string;
   destinationIdentity: string; groupId: string; deviceId: string;
+  legacyTeam?: boolean;
   sequenceBefore: number; baselineSequence: number; baselineFile: string;
   manifest: string; certificate: string; inventory: RecoveryInventory;
   packets: Packet[]; localAttachments: { path: string; hash: string }[]; missingAttachments: string[]; upgradeIdentity: boolean;
@@ -94,7 +96,11 @@ export async function prepareFolderRepair(source: RecoverySource, destination: s
   if (sourceFolder !== destinationFolder && (isWithin(sourceFolder, destinationFolder) || isWithin(destinationFolder, sourceFolder))) {
     throw new Error('Choose the shared mailbox root, not a parent or child of the saved folder.');
   }
-  const groupId = z.string().uuid().parse(source.sqlite.prepare("SELECT value FROM settings WHERE key='localSync.groupId'").pluck().get());
+  const savedGroup = source.sqlite.prepare("SELECT value FROM settings WHERE key='localSync.groupId'").pluck().get() as string | undefined;
+  const legacyTeam = savedGroup === undefined;
+  const proposedGroup = legacyTeam ? meta(source, 'folder.repair.legacyGroupId') ?? crypto.randomUUID() : savedGroup;
+  const groupId = z.string().uuid().parse(proposedGroup);
+  if (legacyTeam) setMeta(source, 'folder.repair.legacyGroupId', groupId);
   const deviceId = z.string().min(1).parse(meta(source, 'device.id'));
   const previous = getFolderBinding(source.sqlite);
   if (previous && !pending) assertFolderBinding(source.sqlite, sourceFolder);
@@ -152,6 +158,7 @@ export async function prepareFolderRepair(source: RecoverySource, destination: s
       if (fromTarget) targetTeamVerified = true;
     }
     if (fromTarget && bundle.groupId === groupId) targetTeamVerified = true;
+    if (fromTarget && legacyTeam && isKnownLegacyHistory(source.sqlite, bundle, hash)) targetTeamVerified = true;
     for (const pin of captured.historyPins) if ((pin.bundleId === bundle.bundleId || (pin.deviceId === bundle.deviceId && pin.sequence === bundle.sequenceNumber)) && pin.hash !== hash) {
       throw new Error('A previously sent or received export has different ciphertext. Preserve both histories for review.');
     }
@@ -210,6 +217,7 @@ export async function prepareFolderRepair(source: RecoverySource, destination: s
     schemaVersion: CRR_SCHEMA_VERSION, changesets: captured.rows, groupId, observedBundles: history.observedContext(), passphrase: secret });
   const baselineRelative = `sync/${bundleFileName(deviceId, baselineSequence)}`; retain(baselineRelative, baseline);
   const decision = repairHistorySchema.parse({ version: 1, id, groupId, manifestHash: sha256(manifest),
+    legacyTeam: legacyTeam ? { administratorId: source.actorId } : undefined,
     objects: [...new Map(histories.map((item) => [item.relative, item])).values()].sort((a, b) => a.relative.localeCompare(b.relative)) });
   const certificate = encryptAndSign(Buffer.from(JSON.stringify({ decision,
     signature: signOrganisationDecision(source.sqlite, manifestData.authorityPublicKey, secret, decision) })), secret);
@@ -217,7 +225,7 @@ export async function prepareFolderRepair(source: RecoverySource, destination: s
   const baselinePacket = packets.get(baselineRelative);
   if (!baselinePacket) throw new Error('The private full-state export was not preserved.');
   const journal: Journal = { id, phase: 'review', sourceDbPath: fs.realpathSync(source.dbPath), sourceFingerprint: captured.fingerprint,
-    sourceFolder, destinationFolder, destinationIdentity, groupId, deviceId, sequenceBefore, baselineSequence,
+    sourceFolder, destinationFolder, destinationIdentity, groupId, deviceId, legacyTeam, sequenceBefore, baselineSequence,
     baselineFile: baselinePacket.file, manifest: manifest.toString('base64'), certificate: certificate.toString('base64'), inventory: { ...inventory, bundles: [] }, packets: all,
     localAttachments, missingAttachments: [...new Set(missingAttachments)], upgradeIdentity: !previous, changesRetained: captured.state.transactions.length,
     filesAlreadyPresent: all.filter((packet) => fs.existsSync(path.join(destinationFolder, packet.relative))).length, reviewDigest: '' };
@@ -279,6 +287,7 @@ export async function applyFolderRepair(source: RecoverySource, input: FolderRep
   // during copying keeps the original transport paused by the local journal.
   writeImmutableRoot(journal.destinationFolder, '.fidra-sync', manifest);
   source.sqlite.transaction(() => {
+    if (journal.legacyTeam) source.sqlite.prepare("INSERT INTO settings(key,value,scope) VALUES ('localSync.groupId',?,'org')").run(journal.groupId);
     bindExistingSyncFolder(source.sqlite, journal.destinationFolder, secret);
     source.sqlite.prepare("UPDATE settings SET value=? WHERE key='localSync.syncFolder'").run(journal.destinationFolder);
     setMeta(source, `folder.repair.applied.${journal.id}`, 'committed');

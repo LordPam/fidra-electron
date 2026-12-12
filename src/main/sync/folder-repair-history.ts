@@ -10,6 +10,7 @@ export const REPAIR_HISTORY_PREFIX = '.fidra-folder-repair-';
 export const repairHistorySchema = z.object({
   version: z.literal(1), id: z.string().uuid(), groupId: z.string().uuid(),
   manifestHash: z.string().regex(/^[a-f0-9]{64}$/),
+  legacyTeam: z.object({ administratorId: z.string().min(1).max(255) }).strict().optional(),
   objects: z.array(z.object({
     relative: z.string().regex(/^(sync|snapshots)\/[^/\\]+\.(bundle|snapshot)$/),
     hash: z.string().regex(/^[a-f0-9]{64}$/),
@@ -22,11 +23,8 @@ const digest = (bytes: Buffer) => crypto.createHash('sha256').update(bytes).dige
 
 /** Exact, administrator-reviewed legacy bytes only. No protocol-wide exception,
  * snapshot application, inferred receipt, or permission to replace an object. */
-export function isReviewedLegacyObject(
-  folder: string, secret: string, binding: Identity, relative: string, bytes: Buffer,
-): boolean {
-  if (!binding.authorityPublicKey) return false;
-  const objectHash = digest(bytes);
+export function* verifiedRepairHistories(folder: string, secret: string, binding: Identity): Generator<RepairHistory> {
+  if (!binding.authorityPublicKey) return;
   for (const name of fs.readdirSync(folder).filter((entry) => entry.startsWith(REPAIR_HISTORY_PREFIX) && !entry.endsWith('.tmp'))) {
     const file = path.join(folder, name); const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 32 * 1024 * 1024) throw new Error('Invalid folder-repair history record.');
@@ -44,6 +42,15 @@ export function isReviewedLegacyObject(
       if (verified.size > 128) verified.clear();
       verified.set(key, record);
     }
+    yield record;
+  }
+}
+
+export function isReviewedLegacyObject(
+  folder: string, secret: string, binding: Identity, relative: string, bytes: Buffer,
+): boolean {
+  const objectHash = digest(bytes);
+  for (const record of verifiedRepairHistories(folder, secret, binding)) {
     if (record.objects.some((item) => item.relative === relative && item.hash === objectHash)) return true;
   }
   return false;

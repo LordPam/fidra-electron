@@ -10,6 +10,49 @@ import { test, expect } from './fixtures';
 
 const passphrase = 'synthetic-sync-acceptance-secret';
 
+test('legacy accounts without team IDs repair through Settings and the stale member reconnects without replacement accounts', async ({ app, window }) => {
+  test.setTimeout(180_000);
+  const fixture = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../out/legacy-team-e2e/fixture.json'), 'utf8')) as {
+    dbPath: string; peerDbPath: string; old: string; shared: string; ownId: string; peerId: string;
+  };
+  const openExisting = async (dbPath: string, email: string) => {
+    const next = app.waitForEvent('window'); await window.evaluate((file) => window.api.createWindow(file), dbPath);
+    const page = await next; await page.waitForLoadState('domcontentloaded');
+    expect(await page.evaluate((email) => window.api.localAuthSignIn({ email, password: 'admin-password' }), email)).toMatchObject({ success: true });
+    await page.reload(); await expect(page.getByRole('button', { name: 'Sign Out', exact: true }).first()).toBeVisible();
+    return page;
+  };
+  const owner = await openExisting(fixture.dbPath, 'owner@example.test');
+  await owner.locator('a[href="#/settings"]').click();
+  await owner.getByRole('button', { name: 'Repair sync folder', exact: true }).click();
+  const repair = owner.getByRole('dialog', { name: 'Repair sync folder', exact: true });
+  await app.evaluate(({ dialog }, selected) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [selected] }); }, fixture.shared);
+  await repair.getByRole('button', { name: 'Choose shared folder', exact: true }).click();
+  await repair.getByRole('button', { name: 'Check folder and missing exports', exact: true }).click();
+  await expect(repair.getByText('Existing team verified', { exact: true })).toBeVisible();
+  await repair.getByLabel('This is the same shared OneDrive folder used by my team.', { exact: true }).check();
+  await repair.getByRole('button', { name: 'Copy missing exports and reconnect', exact: true }).click();
+  await expect(repair.getByText('Folder repaired. This account is connected to the selected team folder.', { exact: true })).toBeVisible();
+  expect(await owner.evaluate(() => window.api.getDbPath())).toBe(fixture.dbPath);
+  expect(await owner.evaluate(() => window.api.localSyncGetConfig())).toMatchObject({ deviceId: fixture.ownId, syncFolder: fixture.shared });
+  await repair.getByRole('button', { name: 'Close', exact: true }).first().click();
+  const peer = await openExisting(fixture.peerDbPath, 'partner@example.test');
+  await peer.locator('a[href="#/settings"]').click();
+  await peer.getByRole('button', { name: 'Configure', exact: true }).click();
+  await peer.getByRole('button', { name: 'Choose mailbox location', exact: true }).click();
+  await peer.getByRole('button', { name: 'Reconnect this computer', exact: true }).click();
+  await expect.poll(async () => (await peer.evaluate(() => window.api.localSyncGetStatus())).delivery.folderBound).toBe(true);
+  await expect.poll(async () => (await peer.evaluate(() => window.api.getTransactions())).some((row) => row.id === 'missed')).toBe(true);
+  expect(await peer.evaluate(() => window.api.getDbPath())).toBe(fixture.peerDbPath);
+  expect(await peer.evaluate(() => window.api.localSyncGetConfig())).toMatchObject({ deviceId: fixture.peerId, syncFolder: fixture.shared });
+  await saveEntry(peer, 'peer-after-legacy-upgrade'); await peer.evaluate(() => window.api.localSyncExportNow());
+  await expect.poll(async () => {
+    await owner.evaluate(() => window.api.localSyncImportAll());
+    return (await owner.evaluate(() => window.api.getTransactions())).some((row) => row.id === 'peer-after-legacy-upgrade');
+  }).toBe(true);
+  await peer.close(); await owner.close();
+});
+
 test('administrator repairs a wrong folder through Settings while keeping the same account and device', async ({ app, window, userHome }) => {
   test.setTimeout(120_000);
   // Native folder choosers resolve provider paths. Match that behavior in the
