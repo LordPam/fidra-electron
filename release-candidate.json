@@ -72,5 +72,30 @@
       "error": "Hosted runner lacked unzip; no service tests or application executed",
       "resolution": "Pinned install helper uses built-in PowerShell ZIP extraction; native version and application source unchanged"
     }
+  },
+  "publication": {
+    "release_url": "https://github.com/LordPam/fidra-electron/releases/tag/v0.1.33",
+    "tag": "v0.1.33",
+    "tag_commit": "bd7405cc694ed11fff53f0b05a25838c3c0a4571",
+    "published_at": "2026-12-12T22:15:31Z",
+    "public_updater_verified": true,
+    "artifacts": [
+      {
+        "platform": "darwin",
+        "arch": "arm64",
+        "version": "0.1.33",
+        "signature": "verified",
+        "sha256": "78bb1e5096ada6e58e53410ab4eaff43b2e028d7c5f27245a6196481105d58d3",
+        "size": 122343045
+      },
+      {
+        "platform": "win32",
+        "arch": "x64",
+        "version": "0.1.33",
+        "signature": "verified",
+        "sha256": "d707c89476b22e17e73aa06398ed42d525ab1f73a3e49a4b577f53a06fe3fc9c",
+        "size": 146456576
+      }
+    ]
   }
 }
