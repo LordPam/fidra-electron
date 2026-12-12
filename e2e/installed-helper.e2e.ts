@@ -19,6 +19,9 @@ test('installed Fidra refreshes the recognised helper automatically at startup',
   // Release fuses disable Node inspection; launch the real executable without
   // weakening them for Playwright's debugger. Observe the public helper interface.
   const app = spawn(executable, [`--user-data-dir=${path.join(userHome, 'userData')}`, ...(process.platform === 'darwin' ? ['--use-mock-keychain'] : [])], {
+    // Own a separate POSIX process group so teardown can also reap Chromium's
+    // utilities after the parent exits. Never signal the runner's process group.
+    detached: process.platform !== 'win32',
     env: { ...process.env, HOME: userHome, USERPROFILE: userHome, FIDRA_E2E: '1' }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let output = '';
@@ -46,7 +49,26 @@ test('installed Fidra refreshes the recognised helper automatically at startup',
     await test.info().attach('packaged-startup.log', { body: output, contentType: 'text/plain' });
     throw error;
   } finally {
-    if (app.exitCode === null && app.signalCode === null && app.pid) {
+    if (process.platform !== 'win32' && app.pid) {
+      const pid = app.pid;
+      const signalGroup = (signal: NodeJS.Signals) => {
+        try { process.kill(-pid, signal); }
+        catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') throw error; }
+      };
+      const exited = app.exitCode !== null || app.signalCode !== null
+        ? Promise.resolve() : new Promise<void>((resolve) => app.once('exit', () => resolve()));
+      signalGroup('SIGTERM');
+      const timer = setTimeout(() => signalGroup('SIGKILL'), 3_000);
+      try { await exited; }
+      finally { clearTimeout(timer); signalGroup('SIGKILL'); }
+      await expect.poll(() => {
+        try { process.kill(-pid, 0); return false; }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ESRCH') return true;
+          throw error;
+        }
+      }, { message: 'Disposable packaged app and its Chromium utilities must exit before profile cleanup', timeout: 10_000 }).toBe(true);
+    } else if (app.exitCode === null && app.signalCode === null && app.pid) {
       const exited = new Promise<void>((resolve) => app.once('exit', () => resolve()));
       if (process.platform === 'win32') {
         // Terminate only this test's process tree so Chromium utilities cannot
