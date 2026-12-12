@@ -47,7 +47,7 @@ test('legacy accounts without team IDs repair through Settings and the stale mem
   expect(await peer.evaluate(() => window.api.localSyncGetConfig())).toMatchObject({ deviceId: fixture.peerId, syncFolder: fixture.shared });
   await saveEntry(peer, 'peer-after-legacy-upgrade'); await peer.evaluate(() => window.api.localSyncExportNow());
   await expect.poll(async () => {
-    await owner.evaluate(() => window.api.localSyncImportAll());
+    await owner.evaluate(() => window.api.localSyncImportNow());
     return (await owner.evaluate(() => window.api.getTransactions())).some((row) => row.id === 'peer-after-legacy-upgrade');
   }).toBe(true);
   await peer.close(); await owner.close();
