@@ -190,6 +190,7 @@ function predecessorProof(
 /** Group-key authenticated historical state reports. They are not independently
  * signed device identities or proof that a currently offline peer is online. */
 export class StateReports {
+  private ownPublication: { secret: string; binding: string; hash: string } | null = null;
   constructor(
     private db: Database.Database,
     private deviceId: string,
@@ -302,7 +303,17 @@ export class StateReports {
       `${this.deviceId}_${String(record.sequence).padStart(10, '0')}_${sha256(record.payload)}.state`,
       record.payload,
     );
-    this.receive(record.payload, passphrase, binding);
+    const hash = sha256(record.payload);
+    const identity = JSON.stringify([binding.groupId, binding.locationId, binding.manifestHash]);
+    const prior = this.ownPublication;
+    // A cache hit requires identical authenticated bytes, secret, pinned mailbox,
+    // and the persisted observation. Reopening or changing any of them rechecks.
+    if (prior?.secret !== passphrase || prior.binding !== identity || prior.hash !== hash ||
+        !this.db.prepare('SELECT 1 FROM sync_state_reports WHERE device_id=? AND sequence=? AND payload_hash=?')
+          .get(this.deviceId, record.sequence, hash)) {
+      this.receive(record.payload, passphrase, binding);
+      this.ownPublication = { secret: passphrase, binding: identity, hash };
+    }
   }
   private receive(
     bytes: Buffer,

@@ -1,7 +1,7 @@
 {
   "name": "fidra-web",
   "productName": "Fidra",
-  "version": "0.1.33",
+  "version": "0.1.34",
   "description": "Financial ledger application",
   "main": ".vite/build/index.js",
   "private": true,

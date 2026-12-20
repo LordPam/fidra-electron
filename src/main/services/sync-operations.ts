@@ -11,12 +11,20 @@ export function syncGetStatus(ctx: WindowContext): LocalSyncStatus {
     lastError: status?.lastError ?? null, syncFolder, staleReason: status?.staleReason ?? null, delivery: status?.delivery };
 }
 
-export function syncExportNow(ctx: WindowContext) {
+export async function syncExportNow(ctx: WindowContext) {
   assertApplicationPermission(ctx, 'ledgerUse');
-  return ctx.localSyncOrchestrator?.exportNow() ?? { bundleId: null, changesetCount: 0, attachmentCount: 0 };
+  const orchestrator = ctx.localSyncOrchestrator;
+  const result = orchestrator?.exportNow() ?? { bundleId: null, changesetCount: 0, attachmentCount: 0 };
+  const files = await orchestrator?.syncAttachments();
+  assertApplicationPermission(ctx, 'ledgerUse');
+  return { ...result, attachmentCount: files?.exported ?? 0 };
 }
 
-export function syncImportNow(ctx: WindowContext) {
+export async function syncImportNow(ctx: WindowContext) {
   assertApplicationPermission(ctx, 'ledgerUse');
-  return ctx.localSyncOrchestrator?.importAll() ?? { bundlesProcessed: 0, changesetsApplied: 0, conflictsQueued: 0, bundlesSkipped: 0, attachmentsImported: 0 };
+  const orchestrator = ctx.localSyncOrchestrator;
+  const result = orchestrator?.importAll() ?? { bundlesProcessed: 0, changesetsApplied: 0, conflictsQueued: 0, bundlesSkipped: 0, attachmentsImported: 0 };
+  const files = await orchestrator?.syncAttachments();
+  assertApplicationPermission(ctx, 'ledgerUse');
+  return { ...result, attachmentsImported: files?.imported ?? 0 };
 }

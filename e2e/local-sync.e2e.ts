@@ -593,3 +593,38 @@ test('late original edits are reviewed and applied to the recovered current acco
     published.value.publishedDbPath,
   );
 });
+
+
+test('receipt catch-up keeps ledger IPC responsive and a settled retry preserves ciphertext', async ({ window, userHome }) => {
+  test.setTimeout(120_000);
+  const folder = path.join(fs.realpathSync(userHome), 'receipt-performance-mailbox');
+  fs.mkdirSync(folder);
+  expect(await window.evaluate((syncFolder) => window.api.localSyncConfigure({ syncFolder, passphrase: 'synthetic-sync-acceptance-secret' }), folder)).toMatchObject({ success: true });
+  expect(await window.evaluate(() => window.api.localAuthCreateFirstAdmin({ name: 'Synthetic Admin', email: 'performance@example.test', password: 'admin-password', syncPassphrase: 'synthetic-sync-acceptance-secret' }))).toMatchObject({ success: true });
+  await saveEntry(window, 'receipt-performance');
+  for (let i = 0; i < 10; i++) {
+    const file = path.join(userHome, `synthetic-receipt-${i}.txt`);
+    fs.writeFileSync(file, `Synthetic acceptance receipt ${i}`);
+    await window.evaluate(({ file, i }) => window.api.addAttachment('receipt-performance', file, `synthetic-${i}.txt`), { file, i });
+  }
+  const times = await window.evaluate(async () => {
+    let finished = false;
+    const transfer = window.api.localSyncExportNow().finally(() => { finished = true; });
+    const latency: number[] = [];
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      const start = performance.now();
+      await window.api.getTransactions();
+      latency.push(performance.now() - start);
+    } while (!finished || latency.length < 8);
+    await transfer;
+    return latency;
+  });
+  expect(Math.max(...times)).toBeLessThan(1_000);
+  const directory = path.join(folder, 'attachments');
+  const before = Object.fromEntries(fs.readdirSync(directory).filter((name) => name.endsWith('.attachment')).map((name) => [name, fs.readFileSync(path.join(directory, name)).toString('base64')]));
+  expect(Object.keys(before)).toHaveLength(10);
+  await window.evaluate(() => window.api.localSyncExportNow());
+  for (const [name, bytes] of Object.entries(before)) expect(fs.readFileSync(path.join(directory, name)).toString('base64')).toBe(bytes);
+  expect((await window.evaluate(() => window.api.getTransactions())).some((row) => row.id === 'receipt-performance')).toBe(true);
+});

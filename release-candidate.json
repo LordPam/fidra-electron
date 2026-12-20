@@ -1,101 +1,14 @@
 {
-  "version": "0.1.33",
-  "status": "ready",
-  "scope": "Upgrade existing legacy teams without a stored team ID during folder repair and explicit reconnection",
-  "outstanding": [],
+  "version": "0.1.34",
+  "status": "candidate",
+  "scope": "Keep attachment reconciliation responsive while preserving encrypted transport and folder identity checks",
+  "outstanding": [
+    "Complete macOS isolated service, real Electron responsiveness and previous-installer replacement acceptance",
+    "Complete Windows isolated service, real Electron responsiveness and previous-installer replacement acceptance",
+    "Promote exact accepted signed installers and verify public updater metadata"
+  ],
   "compatibility": {
-    "previous_release": "0.1.32",
-    "preserved_source_commit": "57c6f34256a36c379c74eb7ac4b3fbe13cacf1ef",
-    "existing_accounts": "Retain database files, personnel/device/CRR identities, credentials and export counters; derive team continuity from verified existing history, never a passphrase alone"
-  },
-  "acceptance": {
-    "commit": "e9f7f0dfe2a5cc0eb629cf35253cf56e33bbb6d3",
-    "result": "success",
-    "method": "Promote exact signed tested installers with identical application source",
-    "application_inputs_unchanged_from": "e9f7f0dfe2a5cc0eb629cf35253cf56e33bbb6d3",
-    "non_application_changes": [],
-    "installer_upgrade_from": "0.1.23",
-    "signed_installer_metadata_verified": true,
-    "platforms": {
-      "darwin-arm64": {
-        "commit": "e9f7f0dfe2a5cc0eb629cf35253cf56e33bbb6d3",
-        "run_id": 49031228090,
-        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/49031228090",
-        "job_id": 150815446625,
-        "service_tests": 889,
-        "desktop_tests": 47,
-        "artifact_id": 16642060359,
-        "artifact_name": "fidra-sync-candidate-darwin-arm64-e9f7f0dfe2a5cc0eb629cf35253cf56e33bbb6d3",
-        "installer": "Fidra-macOS-arm64.dmg",
-        "installer_upgrade": "success",
-        "sha256": "78bb1e5096ada6e58e53410ab4eaff43b2e028d7c5f27245a6196481105d58d3",
-        "size": 122343045,
-        "metadata_sha256": "7c52bb5c820f3ffa517059cb2210e1fce08c5fafbab30adf40ae84b9272dacfc"
-      },
-      "win32-x64": {
-        "commit": "e9f7f0dfe2a5cc0eb629cf35253cf56e33bbb6d3",
-        "run_id": 49031228090,
-        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/49031228090",
-        "job_id": 150815446267,
-        "service_tests": 889,
-        "desktop_tests": 17,
-        "artifact_id": 16641950904,
-        "artifact_name": "fidra-sync-candidate-win32-x64-e9f7f0dfe2a5cc0eb629cf35253cf56e33bbb6d3",
-        "installer": "Fidra-Windows-Setup.exe",
-        "installer_upgrade": "success",
-        "sha256": "d707c89476b22e17e73aa06398ed42d525ab1f73a3e49a4b577f53a06fe3fc9c",
-        "size": 146456576,
-        "metadata_sha256": "8359e38781fa4566c5009ba70e1f5e491b8efbc88d793cecef36dbbffbd22067"
-      }
-    },
-    "initial_macos_cleanup": {
-      "run_id": 48949675275,
-      "job_id": 150810143585,
-      "error": "Packaged-helper test completed its assertions but profile teardown raced surviving Chromium descendants (ENOTEMPTY)",
-      "resolution": "Only the disposable POSIX app process group is created and terminated; wait for its complete exit before profile cleanup. Pure Node checks cover parent-alive, parent-already-exited and unrelated-process isolation"
-    },
-    "initial_macos_startup": {
-      "run_id": 48949675275,
-      "job_id": 150553645442,
-      "error": "Single Chromium WidgetHost diagnostic rejected by strict startup stderr assertion; 46 desktop cases passed including full legacy-team repair and two-way sync",
-      "resolution": "Complete macOS job rerun with source and all assertions unchanged"
-    },
-    "initial_desktop_test": {
-      "run_id": 48947818196,
-      "job_id": 150547704464,
-      "error": "Wrong final test-only import API name after successful repair and peer reconnection",
-      "resolution": "Use the existing localSyncImportNow API; application inputs unchanged from 519a2685c6fa222902bed4ce25d4f9af68a12c4c"
-    },
-    "initial_windows_setup": {
-      "run_id": 48947818196,
-      "job_id": 150547704673,
-      "error": "Hosted runner lacked unzip; no service tests or application executed",
-      "resolution": "Pinned install helper uses built-in PowerShell ZIP extraction; native version and application source unchanged"
-    }
-  },
-  "publication": {
-    "release_url": "https://github.com/LordPam/fidra-electron/releases/tag/v0.1.33",
-    "tag": "v0.1.33",
-    "tag_commit": "bd7405cc694ed11fff53f0b05a25838c3c0a4571",
-    "published_at": "2026-12-12T22:15:31Z",
-    "public_updater_verified": true,
-    "artifacts": [
-      {
-        "platform": "darwin",
-        "arch": "arm64",
-        "version": "0.1.33",
-        "signature": "verified",
-        "sha256": "78bb1e5096ada6e58e53410ab4eaff43b2e028d7c5f27245a6196481105d58d3",
-        "size": 122343045
-      },
-      {
-        "platform": "win32",
-        "arch": "x64",
-        "version": "0.1.33",
-        "signature": "verified",
-        "sha256": "d707c89476b22e17e73aa06398ed42d525ab1f73a3e49a4b577f53a06fe3fc9c",
-        "size": 146456576
-      }
-    ]
+    "previous_release": "0.1.33",
+    "existing_accounts": "Preserve account files, identities, credentials, encrypted wire format, receipt history and conflict review"
   }
 }

@@ -513,7 +513,7 @@ export function registerLocalSyncHandlers(): void {
   // ─── localSync:recoverAttachments ──────────────────────────────────
   // Re-export all local attachment files to the sync shared folder so peers
   // that missed earlier file bundles can pick them up.
-  ipcMain.handle('localSync:recoverAttachments', (event) => {
+  ipcMain.handle('localSync:recoverAttachments', async (event) => {
     try {
       const ctx = resolveContext(event);
       const currentDir = getAttachmentStoragePath(ctx.databaseId);
@@ -522,7 +522,7 @@ export function registerLocalSyncHandlers(): void {
       let exportedCount = 0;
       const orchestrator = ctx.localSyncOrchestrator;
       if (orchestrator) {
-        exportedCount = orchestrator.exportAllAttachmentFiles();
+        exportedCount = await orchestrator.exportAllAttachmentFiles();
       }
 
       syncLog('info', 'recoverAttachments completed', { exportedCount });

@@ -132,6 +132,24 @@ function joinedPeer(): RecoverySource {
   return peer;
 }
 describe('authorised mailbox relocation', { timeout: 30_000 }, () => {
+  it('reuses own exact state evidence but reauthenticates after deletion, key change or changed bytes', () => {
+    const reports = new StateReports(source.sqlite, device(source));
+    const binding = getFolderBinding(source.sqlite)!;
+    reports.publish(old, secret, binding, 'synthetic-client');
+    const derive = vi.spyOn(crypto, 'pbkdf2Sync');
+    reports.publish(old, secret, binding, 'synthetic-client');
+    expect(derive).not.toHaveBeenCalled();
+    source.sqlite.prepare('DELETE FROM sync_state_reports WHERE device_id=?').run(device(source));
+    reports.publish(old, secret, binding, 'synthetic-client');
+    expect(derive).toHaveBeenCalledOnce();
+    derive.mockClear();
+    expect(() => reports.publish(old, 'incorrect-secret', binding, 'synthetic-client')).toThrow();
+    expect(derive).toHaveBeenCalledOnce();
+    const row = source.sqlite.prepare('SELECT sequence,payload FROM sync_state_outbox ORDER BY sequence DESC LIMIT 1').get() as { sequence: number; payload: Buffer };
+    row.payload[row.payload.length - 1] ^= 1;
+    source.sqlite.prepare('UPDATE sync_state_outbox SET payload=? WHERE sequence=?').run(row.payload, row.sequence);
+    expect(() => reports.publish(old, secret, binding, 'synthetic-client')).toThrow();
+  });
   it('moves the same team, keeps device/site/counters, and requires matching reports from every peer', async () => {
     const peer = joinedPeer();
     const beforeSite = source.sqlite

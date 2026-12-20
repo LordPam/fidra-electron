@@ -236,7 +236,7 @@ export class AiAccessBroker {
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     }
     if (call.name === 'run_sync') {
-      const result = aiRunSync(ctx, { policy: record.policy, isCurrent: () => this.allowed(record, ctx) }, args);
+      const result = await aiRunSync(ctx, { policy: record.policy, isCurrent: () => this.allowed(record, ctx) }, args);
       return { content: [{ type: 'text', text: JSON.stringify(result) }] };
     }
     if (isAiLedgerRead(call.name)) {

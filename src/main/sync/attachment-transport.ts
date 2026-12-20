@@ -30,7 +30,11 @@ function readSealed(file: string, storedName: string, passphrase: string, groupI
 }
 
 export function decodeAttachmentBytes(sealed: Buffer, storedName: string, passphrase: string, groupId: string): Buffer {
-  const envelope = envelopeSchema.parse(JSON.parse(verifyAndDecrypt(sealed, passphrase).toString('utf8')));
+  return decodeAttachmentEnvelope(verifyAndDecrypt(sealed, passphrase), storedName, groupId);
+}
+
+export function decodeAttachmentEnvelope(plaintext: Buffer, storedName: string, groupId: string): Buffer {
+  const envelope = envelopeSchema.parse(JSON.parse(plaintext.toString('utf8')));
   if (envelope.groupId !== groupId || envelope.storedName !== storedName) throw new Error('Attachment identity mismatch');
   const bytes = Buffer.from(envelope.content, 'base64');
   if (bytes.toString('base64') !== envelope.content || hash(bytes) !== envelope.sha256) throw new Error('Attachment content hash mismatch');

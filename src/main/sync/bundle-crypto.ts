@@ -52,6 +52,34 @@ export function deriveKeys(passphrase: string, salt?: Buffer): DerivedKeys {
   };
 }
 
+/** Identical derivation parameters, scheduled on Node's worker pool. */
+async function deriveKeysAsync(passphrase: string, salt: Buffer): Promise<DerivedKeys> {
+  const derived = await new Promise<Buffer>((resolve, reject) => {
+    crypto.pbkdf2(passphrase, salt, PBKDF2_ITERATIONS, DERIVED_KEY_LENGTH, 'sha256',
+      (error, value) => error ? reject(error) : resolve(value));
+  });
+  return { aesKey: derived.subarray(0, 32), hmacKey: derived.subarray(32, 64), salt };
+}
+
+export async function encryptAndSignAsync(plaintext: Buffer, passphrase: string): Promise<Buffer> {
+  const { aesKey, hmacKey, salt } = await deriveKeysAsync(passphrase, crypto.randomBytes(SALT_LENGTH));
+  const { iv, ciphertext, authTag } = encrypt(plaintext, aesKey);
+  const hmac = computeHmac(Buffer.concat([salt, iv, authTag, ciphertext]), hmacKey);
+  return Buffer.concat([salt, iv, authTag, hmac, ciphertext]);
+}
+
+export async function verifyAndDecryptAsync(sealed: Buffer, passphrase: string): Promise<Buffer> {
+  if (sealed.length < SEALED_HEADER_LENGTH) throw new BundleIntegrityError('Sealed buffer too short');
+  const salt = sealed.subarray(0, SALT_LENGTH);
+  const iv = sealed.subarray(SALT_LENGTH, SALT_LENGTH + IV_LENGTH);
+  const authTag = sealed.subarray(SALT_LENGTH + IV_LENGTH, SALT_LENGTH + IV_LENGTH + AUTH_TAG_LENGTH);
+  const hmac = sealed.subarray(SALT_LENGTH + IV_LENGTH + AUTH_TAG_LENGTH, SEALED_HEADER_LENGTH);
+  const ciphertext = sealed.subarray(SEALED_HEADER_LENGTH);
+  const { aesKey, hmacKey } = await deriveKeysAsync(passphrase, Buffer.from(salt));
+  if (!verifyHmac(Buffer.concat([salt, iv, authTag, ciphertext]), Buffer.from(hmac), hmacKey)) throw new BundleIntegrityError();
+  return decrypt({ iv: Buffer.from(iv), ciphertext: Buffer.from(ciphertext), authTag: Buffer.from(authTag) }, aesKey);
+}
+
 // ─── AES-256-GCM encryption ────────────────────────────────────────
 
 export interface EncryptedPayload {

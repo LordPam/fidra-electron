@@ -6,6 +6,7 @@ import { setImmediate as yieldToRunner, setTimeout as yieldReporter } from 'node
 import Database from 'better-sqlite3';
 import { extensionPath } from '@vlcn.io/crsqlite';
 import { SyncOrchestrator } from '../sync-orchestrator';
+import { AsyncAttachmentTransport } from '../async-attachment-transport';
 import { packBundle } from '../bundle-format';
 import { CRR_SCHEMA_VERSION } from '../crr-schema';
 import { initializeOrBindSyncFolder, bindExistingSyncFolder, readFolderManifest, getFolderBinding } from '../folder-binding';
@@ -867,5 +868,36 @@ describe('SyncOrchestrator', { timeout: 30_000 }, () => {
     orch.stop();
     expect(orch.isRunning()).toBe(false);
     expect(orch.getStatus().state).toBe('stopped');
+  });
+});
+
+
+describe('attachment background lifecycle', () => {
+  test('coalesces requests and cancels stopped jobs before accessing a closed ledger', async () => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'fidra-background-home-'));
+    vi.spyOn(os, 'homedir').mockReturnValue(home);
+    const directory = path.join(home, '.fidra', 'attachments', 'synthetic-database');
+    fs.mkdirSync(directory, { recursive: true });
+    for (const name of ['one', 'two']) {
+      fs.writeFileSync(path.join(directory, name), 'synthetic receipt');
+      dbA.prepare('INSERT INTO attachments(id,stored_name) VALUES (?,?)').run(name, name);
+    }
+    let release!: (value: boolean) => void;
+    const transfer = vi.spyOn(AsyncAttachmentTransport.prototype, 'export').mockImplementation(
+      () => new Promise<boolean>((resolve) => { release = resolve; }),
+    );
+    const changed = vi.fn();
+    const sync = new SyncOrchestrator({ db: dbA, syncFolder, deviceId: 'device-a', passphrase: PASSPHRASE,
+      databaseId: 'synthetic-database', onDataChanged: changed });
+    try {
+      const first = sync.syncAttachments();
+      expect(sync.syncAttachments()).toBe(first);
+      await vi.waitFor(() => expect(transfer).toHaveBeenCalledOnce());
+      sync.stop(); finalize(dbA); release(true);
+      await expect(first).resolves.toEqual({ exported: 1, imported: 0 });
+      expect(transfer).toHaveBeenCalledOnce();
+      expect(changed).not.toHaveBeenCalled();
+      expect(sync.getStatus().lastError).toBeNull();
+    } finally { sync.stop(); fs.rmSync(home, { recursive: true, force: true }); }
   });
 });

@@ -14,7 +14,7 @@ beforeEach(() => {
   importAll = vi.fn(() => ({ bundlesProcessed: 1, changesetsApplied: 2, conflictsQueued: 1, bundlesSkipped: 0, attachmentsImported: 0 }));
   ctx = { isClosed: false, isLocalSyncAuthEnabled: false, localAuthPersonnel: null,
     settingsRepo: { getSetting: () => '/SECRET/path' },
-    localSyncOrchestrator: { exportNow, importAll, getStatus: () => ({ state: 'error', pendingConflicts: 1, lastError: 'SECRET', staleReason: 'SECRET' }) },
+    localSyncOrchestrator: { exportNow, importAll, syncAttachments: async () => ({ exported: 0, imported: 0 }), getStatus: () => ({ state: 'error', pendingConflicts: 1, lastError: 'SECRET', staleReason: 'SECRET' }) },
   } as unknown as WindowContext;
   access = { policy: aiAccessPolicySchema.parse({ sheetIds: [], fields: [], permissions: { allAccounts: true, capabilities: ['sync.read', 'sync.run'] } }), isCurrent: () => true };
 });
@@ -24,22 +24,30 @@ describe('external sync controls', () => {
     expect(result).toMatchObject({ enabled: true, state: 'error', pendingConflicts: 1, needsAttention: true });
     expect(JSON.stringify(result)).not.toContain('SECRET');
   });
-  it('calls the same export and import operations without resolving conflicts', () => {
-    expect(aiRunSync(ctx, access, { direction: 'both' })).toMatchObject({ exported: { changesetCount: 2 }, imported: { conflictsQueued: 1 } });
+  it('calls the same export and import operations without resolving conflicts', async () => {
+    expect(await aiRunSync(ctx, access, { direction: 'both' })).toMatchObject({ exported: { changesetCount: 2 }, imported: { conflictsQueued: 1 } });
     expect(exportNow).toHaveBeenCalledOnce(); expect(importAll).toHaveBeenCalledOnce();
   });
-  it('checks current permission between export and import', () => {
+  it('rechecks permission after asynchronous receipt transfer before returning results', async () => {
+    let active = true; access.isCurrent = () => active;
+    ctx.localSyncOrchestrator!.syncAttachments = async () => {
+      await Promise.resolve(); active = false;
+      return { exported: 1, imported: 0 };
+    };
+    await expect(aiRunSync(ctx, access, { direction: 'export' })).rejects.toThrow('revoked');
+  });
+  it('checks current permission between export and import', async () => {
     let active = true; access.isCurrent = () => active;
     exportNow.mockImplementation(() => { active = false; return {}; });
-    expect(() => aiRunSync(ctx, access, { direction: 'both' })).toThrow('revoked');
+    await expect(aiRunSync(ctx, access, { direction: 'both' })).rejects.toThrow('revoked');
     expect(importAll).not.toHaveBeenCalled();
   });
-  it('rejects missing capability, signed-out teams, unconfigured sync and arbitrary configuration', () => {
+  it('rejects missing capability, signed-out teams, unconfigured sync and arbitrary configuration', async () => {
     const narrow = { ...access, policy: aiAccessPolicySchema.parse({ sheetIds: ['main'], fields: [], permissions: {} }) };
-    expect(() => aiRunSync(ctx, narrow, { direction: 'both' })).toThrow('permission');
-    expect(() => aiRunSync({ ...ctx, isLocalSyncAuthEnabled: true } as WindowContext, access, { direction: 'both' })).toThrow('Sign in');
-    expect(() => aiRunSync({ ...ctx, localSyncOrchestrator: null } as WindowContext, access, { direction: 'both' })).toThrow('stopped');
-    expect(() => aiRunSync(ctx, access, { direction: 'import', passphrase: 'SECRET' })).toThrow();
+    await expect(aiRunSync(ctx, narrow, { direction: 'both' })).rejects.toThrow('permission');
+    await expect(aiRunSync({ ...ctx, isLocalSyncAuthEnabled: true } as WindowContext, access, { direction: 'both' })).rejects.toThrow('Sign in');
+    await expect(aiRunSync({ ...ctx, localSyncOrchestrator: null } as WindowContext, access, { direction: 'both' })).rejects.toThrow('stopped');
+    await expect(aiRunSync(ctx, access, { direction: 'import', passphrase: 'SECRET' })).rejects.toThrow();
     expect(exportNow).not.toHaveBeenCalled(); expect(importAll).not.toHaveBeenCalled();
   });
 });

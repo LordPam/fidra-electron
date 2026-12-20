@@ -46,10 +46,7 @@ import { reconcileSupersededConflicts } from './conflict-resolution';
 import type { LocalSyncDelivery } from '../../shared/sync-delivery-types';
 import { CRR_SCHEMA_VERSION } from './crr-schema';
 import { isOrgChangeset, isImportableSyncRow } from './settings-filter';
-import {
-  writeAttachmentFile,
-  readAttachmentFile,
-} from './attachment-transport';
+import { AsyncAttachmentTransport } from './async-attachment-transport';
 import { BundleIntegrityError, BundleCryptoError } from './bundle-crypto';
 import { BundleFormatError } from './bundle-format';
 import { syncLog, errorMessage } from './sync-log';
@@ -267,6 +264,10 @@ export class SyncOrchestrator {
   // Serialization (D5)
   private busy = false;
   private importQueued = false;
+  private attachmentGeneration = 0;
+  private attachmentRequested = false;
+  private attachmentJob: Promise<{ exported: number; imported: number }> | null = null;
+  private attachmentTransport: AsyncAttachmentTransport | null = null;
 
   // Startup flag: true during start(), false after first import completes
   private isStartupImport = true;
@@ -370,6 +371,10 @@ export class SyncOrchestrator {
   }
 
   stop(): void {
+    ++this.attachmentGeneration;
+    this.attachmentRequested = false;
+    this.attachmentJob = null;
+    this.attachmentTransport = null;
     if (!this.running) return;
     this.running = false;
 
@@ -477,14 +482,9 @@ export class SyncOrchestrator {
       }
       this.reconcileReceipts();
 
-      // Attachment sync (D7)
-      let attachmentCount = 0;
-      try {
-        // Retry missing files even when their metadata was previously exported.
-        attachmentCount = this.exportAllAttachmentFiles();
-      } catch (e) {
-        syncLog('warn', 'Attachment export error (non-fatal)', { error: errorMessage(e) });
-      }
+      // Receipt I/O and key derivation must never hold up ledger IPC.
+      this.queueAttachments();
+      const attachmentCount = 0;
 
       if (staged.exportable.length > 0) this.lastExportAt = new Date().toISOString();
       this.exportError = null;
@@ -567,7 +567,7 @@ export class SyncOrchestrator {
       // Scan for new bundles
       const bundles = scanForNewBundles(this.syncFolder, this.deviceId, this.appliedBundles);
       if (bundles.length === 0) {
-        this.importNewAttachments();
+        this.queueAttachments();
         this.reconcileReceipts();
         this.importError = null;
         this.isStartupImport = false;
@@ -700,13 +700,8 @@ export class SyncOrchestrator {
         }
       }
 
-      // Attachment import (D7)
-      let attachmentsImported = 0;
-      try {
-        attachmentsImported = this.importNewAttachments();
-      } catch (e) {
-        syncLog('warn', 'Attachment import error (non-fatal)', { error: errorMessage(e) });
-      }
+      this.queueAttachments();
+      const attachmentsImported = 0;
 
       // Imports never advance the outbound checkpoint. Remote-site changes are
       // already excluded by getChangesetsSinceVersion's site_id predicate.
@@ -899,77 +894,80 @@ export class SyncOrchestrator {
 
   // ─── Attachment sync (D7) ──────────────────────────────────────
 
-  /**
-   * Import attachment files from remote that we don't have locally.
-   * Only imports files where the metadata row exists in our attachments table.
-   */
-  private importNewAttachments(): number {
-    if (!this.databaseId) return 0;
-
-    const attachmentDir = getAttachmentStoragePath(this.databaseId);
-    let count = 0;
-
-    const binding = assertFolderBinding(this.db, this.syncFolder);
-    const rows = this.db.prepare('SELECT stored_name FROM attachments').all() as { stored_name: string }[];
-    let pending = 0;
-
-    for (const { stored_name: storedName } of rows) {
-      const localPath = path.join(attachmentDir, storedName);
-
-      // Skip if we already have it
-      if (fs.existsSync(localPath)) continue;
-
-      try {
-        const ok = readAttachmentFile(this.syncFolder, storedName, localPath, this.passphrase, binding.groupId);
-        if (ok) count++;
-        else pending++;
-      } catch (e) {
-        pending++;
-        syncLog('warn', 'Failed to import attachment', { storedName, error: errorMessage(e) });
-      }
-    }
-
-    this.attachmentImportError = pending > 0 ? `${pending} attachment(s) are awaiting verified transfer or legacy migration.` : null;
-
-    return count;
+  private queueAttachments(): void {
+    // The promise handles errors internally; timer callers never leave a rejection.
+    void this.syncAttachments();
   }
 
-  // ─── Bulk attachment export ──────────────────────────────────
-
-  /**
-   * Export ALL local attachment files to the sync shared folder.
-   * Used by the recovery handler and optionally after migration.
-   * Returns the number of files exported.
-   */
-  exportAllAttachmentFiles(): number {
-    if (!this.databaseId) return 0;
-    this.assertSyncRootUnchanged();
-
-    const attachmentDir = getAttachmentStoragePath(this.databaseId);
-    const binding = assertFolderBinding(this.db, this.syncFolder);
-    let count = 0;
-    let failed = 0;
-
-    const rows = this.db
-      .prepare('SELECT stored_name FROM attachments')
-      .all() as { stored_name: string }[];
-
-    for (const row of rows) {
-      if (!row.stored_name) continue;
-      const localPath = path.join(attachmentDir, row.stored_name);
-      if (!fs.existsSync(localPath)) continue;
-
+  /** Coalesces automatic retries and explicit requests into one bounded job.
+   * Ledger transactions are finished before any asynchronous transfer starts. */
+  syncAttachments(): Promise<{ exported: number; imported: number }> {
+    const databaseId = this.databaseId;
+    if (!databaseId) return Promise.resolve({ exported: 0, imported: 0 });
+    this.attachmentRequested = true;
+    if (this.attachmentJob) return this.attachmentJob;
+    const generation = this.attachmentGeneration;
+    const guard = () => {
+      if (generation !== this.attachmentGeneration || !this.db.open) throw new Error('Attachment transfer stopped');
+      this.assertSyncRootUnchanged();
+    };
+    const job = Promise.resolve().then(async () => {
+      const total = { exported: 0, imported: 0 };
       try {
-        if (writeAttachmentFile(this.syncFolder, row.stored_name, localPath, this.passphrase, binding.groupId)) count++;
-      } catch (e) {
-        failed++;
-        syncLog('warn', 'Failed to export attachment (bulk)', { storedName: row.stored_name, error: errorMessage(e) });
+        while (this.attachmentRequested) {
+          guard();
+          this.attachmentRequested = false;
+          const binding = assertFolderBinding(this.db, this.syncFolder);
+          const transport = this.attachmentTransport ??= new AsyncAttachmentTransport(this.passphrase, binding.groupId);
+          const directory = getAttachmentStoragePath(databaseId);
+          const rows = this.db.prepare('SELECT stored_name FROM attachments').all() as { stored_name: string }[];
+          let missing = 0;
+          let failed = 0;
+          for (const { stored_name: name } of rows) {
+            guard();
+            if (!name) continue;
+            // Validate before constructing a private local path.
+            if (name.includes('..') || /[\\/\0]/.test(name)) { failed++; continue; }
+            const local = path.join(directory, name);
+            let exists = false;
+            try { exists = (await fs.promises.lstat(local)).isFile(); }
+            catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
+            guard();
+            if (!exists) {
+              try {
+                if (await transport.import(this.syncFolder, name, local, guard)) { total.imported++; exists = true; }
+                else missing++;
+              } catch (error) { guard(); missing++; syncLog('warn', 'Attachment import needs attention', { error: errorMessage(error) }); }
+            }
+            if (exists) {
+              try { if (await transport.export(this.syncFolder, name, local, guard)) total.exported++; }
+              catch (error) { guard(); failed++; syncLog('warn', 'Attachment export needs attention', { error: errorMessage(error) }); }
+            }
+          }
+          guard();
+          this.attachmentExportError = failed > 0 ? `${failed} attachment export(s) need attention. Local originals were preserved.` : null;
+          this.attachmentImportError = missing > 0 ? `${missing} attachment(s) are awaiting verified transfer or legacy migration.` : null;
+        }
+        guard();
+        if (total.imported > 0) this.onDataChanged?.(['attachments']);
+        this.setStatus(this.running ? 'idle' : this.statusState);
+      } catch (error) {
+        if (generation === this.attachmentGeneration && this.db.open) {
+          this.attachmentExportError = errorMessage(error);
+          this.setStatus('error');
+        }
       }
-    }
+      return total;
+    });
+    this.attachmentJob = job;
+    const clearJob = () => { if (this.attachmentJob === job) this.attachmentJob = null; };
+    void job.then(clearJob, clearJob);
+    return job;
+  }
 
-    this.attachmentExportError = failed > 0 ? `${failed} attachment export(s) need attention. Local originals were preserved.` : null;
-
-    return count;
+  /** Explicit recovery waits for actual receipt transfer completion. */
+  async exportAllAttachmentFiles(): Promise<number> {
+    return (await this.syncAttachments()).exported;
   }
 
   // ─── Heartbeat / staleness ─────────────────────────────────────
