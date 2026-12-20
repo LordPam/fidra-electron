@@ -51,7 +51,32 @@
     }
   },
   "publication": {
+    "release_url": "https://github.com/LordPam/fidra-electron/releases/tag/v0.1.34",
     "tag": "v0.1.34",
-    "public_updater_verified": false
+    "tag_commit": "a5073ae065c12c22528208be3aaaee35553a2e45",
+    "published_at": "2026-12-20T17:48:08Z",
+    "public_updater_verified": true,
+    "artifacts": [
+      {
+        "platform": "darwin",
+        "arch": "arm64",
+        "version": "0.1.34",
+        "signature": "verified",
+        "installer": "Fidra-macOS-arm64.dmg",
+        "sha256": "a660c5e2f296d0828b05f4aec16c9d04c0c1f49f0d3087bbcc36a85d1583cc7b",
+        "size": 122349138,
+        "metadata_sha256": "6fc93ca1d875fb1a7147bc5d69fb8ce15d0c3338b3f5f4589114abd16ba1b7bb"
+      },
+      {
+        "platform": "win32",
+        "arch": "x64",
+        "version": "0.1.34",
+        "signature": "verified",
+        "installer": "Fidra-Windows-Setup.exe",
+        "sha256": "8f827ce8f3970a03d9b5487e3bf20ee626bd433952a35ebc94dcfa717c02957c",
+        "size": 146458112,
+        "metadata_sha256": "4ddcc2bde4797ba5f5dc0e51871cc403a3900f19a87c6c16008a42a692f18f6f"
+      }
+    ]
   }
 }
