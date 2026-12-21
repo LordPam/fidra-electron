@@ -64,13 +64,20 @@ export function createBulkAddTransactionsCommand(transactions: TransactionRow[])
 }
 
 export function createEditTransferCommand(
-  oldExpense: TransactionRow,
-  newExpense: TransactionRow,
-  oldIncome: TransactionRow,
-  newIncome: TransactionRow,
+  original: TransactionRow,
+  updated: TransactionRow,
+  counterpart: TransactionRow,
+  updatedCounterpart: TransactionRow,
 ): UndoCommand {
+  // The dialog can open either side, while IPC expects the expense first.
+  const [oldExpense, oldIncome] = original.type === 'expense'
+    ? [original, counterpart]
+    : [counterpart, original];
+  const [newExpense, newIncome] = original.type === 'expense'
+    ? [updated, updatedCounterpart]
+    : [updatedCounterpart, updated];
   return {
-    description: `Edit transfer: ${newExpense.description}`,
+    description: `Edit transfer: ${updated.description}`,
     execute: async () => {
       await window.api.saveTransfer(newExpense, newIncome);
       await useTransactionStore.getState().silentRefresh();
