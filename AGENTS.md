@@ -179,6 +179,10 @@ Consult `memory/architecture-audit.md` for detailed analysis with file:line refe
 
 ## Backlog
 
+### GitHub rollout
+
+- [>] Prepare GitHub pull request checks — read-only TypeScript and service checks staged on a local rollout branch. GitHub Actions verification, ruleset enforcement, and merge await owner approval.
+
 ### Cloud Connect removal + data hardening (complete — decided 2026-07-27, finished 2026-08-12)
 
 Cloud Connect is **deprecated**: no existing users, unmaintained, being removed entirely. Local Sync becomes the sole sync backend. Full plan with rationale and file-level detail lives in the persistent memory file `plan-cloud-removal-hardening.md`; execution is tracked in the session task tracker (rebuild it from the plan file if empty).
