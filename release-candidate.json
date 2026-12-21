@@ -1,82 +1,14 @@
 {
-  "version": "0.1.34",
-  "status": "ready",
-  "scope": "Keep attachment reconciliation responsive while preserving encrypted transport and folder identity checks",
-  "outstanding": [],
+  "version": "0.1.35",
+  "status": "candidate",
+  "scope": "Fix editing internal transfers from the receiving account",
+  "outstanding": [
+    "Pass macOS and Windows service and desktop acceptance",
+    "Pass previous-version installer replacement on both platforms",
+    "Verify both signed updater announcements and the exact installer bytes before publication"
+  ],
   "compatibility": {
-    "previous_release": "0.1.33",
-    "existing_accounts": "Preserve account files, identities, credentials, encrypted wire format, receipt history and conflict review"
-  },
-  "acceptance": {
-    "commit": "0df270aff595c0c85436b146a75dea75f9759266",
-    "result": "success",
-    "method": "Promote exact signed tested installers with identical application source",
-    "application_inputs_unchanged_from": "0df270aff595c0c85436b146a75dea75f9759266",
-    "non_application_changes": [
-      "release-candidate.json"
-    ],
-    "installer_upgrade_from": "0.1.23",
-    "signed_installer_metadata_verified": true,
-    "platforms": {
-      "darwin-arm64": {
-        "commit": "0df270aff595c0c85436b146a75dea75f9759266",
-        "run_id": 50656757853,
-        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/50656757853",
-        "job_id": 156310301714,
-        "service_tests": 899,
-        "desktop_tests": 48,
-        "artifact_id": 17378079226,
-        "artifact_name": "fidra-sync-candidate-darwin-arm64-0df270aff595c0c85436b146a75dea75f9759266",
-        "installer": "Fidra-macOS-arm64.dmg",
-        "installer_upgrade": "success",
-        "sha256": "a660c5e2f296d0828b05f4aec16c9d04c0c1f49f0d3087bbcc36a85d1583cc7b",
-        "size": 122349138,
-        "metadata_sha256": "6fc93ca1d875fb1a7147bc5d69fb8ce15d0c3338b3f5f4589114abd16ba1b7bb"
-      },
-      "win32-x64": {
-        "commit": "0df270aff595c0c85436b146a75dea75f9759266",
-        "run_id": 50656757853,
-        "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/50656757853",
-        "job_id": 156310301293,
-        "service_tests": 899,
-        "desktop_tests": 18,
-        "artifact_id": 17379525016,
-        "artifact_name": "fidra-sync-candidate-win32-x64-0df270aff595c0c85436b146a75dea75f9759266",
-        "installer": "Fidra-Windows-Setup.exe",
-        "installer_upgrade": "success",
-        "sha256": "8f827ce8f3970a03d9b5487e3bf20ee626bd433952a35ebc94dcfa717c02957c",
-        "size": 146458112,
-        "metadata_sha256": "4ddcc2bde4797ba5f5dc0e51871cc403a3900f19a87c6c16008a42a692f18f6f"
-      }
-    }
-  },
-  "publication": {
-    "release_url": "https://github.com/LordPam/fidra-electron/releases/tag/v0.1.34",
-    "tag": "v0.1.34",
-    "tag_commit": "a5073ae065c12c22528208be3aaaee35553a2e45",
-    "published_at": "2026-12-20T17:48:08Z",
-    "public_updater_verified": true,
-    "artifacts": [
-      {
-        "platform": "darwin",
-        "arch": "arm64",
-        "version": "0.1.34",
-        "signature": "verified",
-        "installer": "Fidra-macOS-arm64.dmg",
-        "sha256": "a660c5e2f296d0828b05f4aec16c9d04c0c1f49f0d3087bbcc36a85d1583cc7b",
-        "size": 122349138,
-        "metadata_sha256": "6fc93ca1d875fb1a7147bc5d69fb8ce15d0c3338b3f5f4589114abd16ba1b7bb"
-      },
-      {
-        "platform": "win32",
-        "arch": "x64",
-        "version": "0.1.34",
-        "signature": "verified",
-        "installer": "Fidra-Windows-Setup.exe",
-        "sha256": "8f827ce8f3970a03d9b5487e3bf20ee626bd433952a35ebc94dcfa717c02957c",
-        "size": 146458112,
-        "metadata_sha256": "4ddcc2bde4797ba5f5dc0e51871cc403a3900f19a87c6c16008a42a692f18f6f"
-      }
-    ]
+    "previous_release": "0.1.34",
+    "existing_accounts": "No ledger schema, sync protocol, or account changes"
   }
 }
