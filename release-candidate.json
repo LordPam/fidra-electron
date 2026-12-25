@@ -1,14 +1,35 @@
 {
   "version": "0.1.35",
-  "status": "candidate",
+  "status": "ready",
   "scope": "Fix editing internal transfers from the receiving account",
-  "outstanding": [
-    "Pass macOS and Windows service and desktop acceptance",
-    "Pass previous-version installer replacement on both platforms",
-    "Verify both signed updater announcements and the exact installer bytes before publication"
-  ],
+  "outstanding": [],
   "compatibility": {
     "previous_release": "0.1.34",
     "existing_accounts": "No ledger schema, sync protocol, or account changes"
+  },
+  "acceptance": {
+    "commit": "4a6cd7ca17a4fac9b3cc7b59344729ba0d1719fb",
+    "run_url": "https://github.com/LordPam/fidra-electron/actions/runs/50861102095",
+    "result": "success",
+    "installer_upgrade_from": "0.1.23",
+    "signed_installer_metadata_verified": true,
+    "artifacts": [
+      {
+        "platform": "darwin",
+        "arch": "arm64",
+        "installer": "Fidra-macOS-arm64.dmg",
+        "sha256": "b73e6e618b0b073895370b1c49891210547f60ab502a6f213f52ed1ae98b6cb1",
+        "size": 122350661,
+        "metadata_sha256": "14ea5356944182ef3e907afa8da6a564e10ed9b11c28bf288ddab3ed6741908c"
+      },
+      {
+        "platform": "win32",
+        "arch": "x64",
+        "installer": "Fidra-Windows-Setup.exe",
+        "sha256": "8186be4db8d10712486d6a49aa74b380c57d3e348e54cad314f966035fbcd80a",
+        "size": 146458112,
+        "metadata_sha256": "5db2cb377c7f744450b020a93de967e22bc5977d9e22339eba19a09b228eaaf9"
+      }
+    ]
   }
 }
