@@ -99,3 +99,53 @@ test('instance shortcuts warn before acting on the linked recurring group', asyn
   await groupRow.dblclick();
   await expect(window.getByRole('alert')).toContainText('propagate to every occurrence');
 });
+
+test('planned transfer dialogs describe their actions and save the selected destination', async ({ window }) => {
+  await window.evaluate(async () => {
+    await window.api.createSheet('transfer-savings', 'Savings');
+    await window.api.createSheet('transfer-reserve', 'Reserve');
+  });
+  await goToPlanned(window);
+
+  await window.getByRole('button', { name: 'Add Planned', exact: true }).click();
+  const add = window.getByRole('dialog', { name: 'Add Planned Transaction' });
+  await expect(add).toHaveAccessibleDescription(/transfer between accounts/);
+  await add.getByRole('button', { name: 'Transfer', exact: true }).click();
+  await add.getByPlaceholder('Description').fill('Planned reserve transfer');
+  await add.getByPlaceholder('0.00').fill('25.00');
+  await add.getByRole('combobox').first().click();
+  await window.getByRole('option', { name: 'General', exact: true }).click();
+  await add.getByRole('combobox').nth(1).click();
+  await window.getByRole('option', { name: 'Savings', exact: true }).click();
+  await add.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(add).toBeHidden();
+
+  const row = window.getByRole('row').filter({ hasText: 'Planned reserve transfer' }).first();
+  await row.dblclick();
+  const edit = window.getByRole('dialog', { name: 'Edit Planned Transaction' });
+  await expect(edit).toHaveAccessibleDescription(/Change the details or schedule/);
+  const destination = edit.getByRole('combobox').nth(1);
+  await expect(destination).toHaveText('Savings');
+  await destination.click();
+  await window.getByRole('option', { name: 'Reserve', exact: true }).click();
+  await edit.getByRole('button', { name: 'Save', exact: true }).click();
+  await expect(edit).toBeHidden();
+  await expect.poll(() => window.evaluate(async () =>
+    (await window.api.getPlannedTemplates()).find((plan) => plan.description === 'Planned reserve transfer')?.transfer_target_sheet
+  )).toBe('Reserve');
+
+  await row.click({ button: 'right' });
+  await window.getByRole('menuitem', { name: 'Convert to Transaction' }).click();
+  const convert = window.getByRole('dialog', { name: 'Convert Planned to Transaction' });
+  await expect(convert).toHaveAccessibleDescription(/before recording it in the ledger/);
+  await convert.getByRole('button', { name: 'Add Transaction', exact: true }).click();
+  await expect.poll(() => window.evaluate(async () =>
+    (await window.api.getTransactions())
+      .filter((entry) => entry.description === 'Planned reserve transfer')
+      .map(({ sheet, type, linked_id }) => ({ sheet, type, linked_id }))
+      .sort((first, second) => first.type.localeCompare(second.type))
+  )).toEqual([
+    { sheet: 'General', type: 'expense', linked_id: expect.any(String) },
+    { sheet: 'Reserve', type: 'income', linked_id: expect.any(String) },
+  ]);
+});
