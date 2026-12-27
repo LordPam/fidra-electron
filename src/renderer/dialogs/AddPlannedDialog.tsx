@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect } from 'react';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -107,7 +108,7 @@ export function AddPlannedDialog({
     if (!isPositiveAmount(amount)) return;
     if (!startDate) return;
 
-    const targetSheet = mode === 'transfer' ? sheet || sheets[0] : sheet || sheets[0];
+    const targetSheet = sheet || sheets[0];
     if (!targetSheet) return;
     if (mode === 'transfer' && (!transferToSheet || transferToSheet === targetSheet)) return;
 
@@ -139,7 +140,7 @@ export function AddPlannedDialog({
 
     onSave(template);
     onOpenChange(false);
-  }, [description, amount, startDate, sheet, sheets, type, frequency, category, party, activity, notes, hasEndDate, endDate, hasOccurrenceCount, occurrenceCount, isRecurring, onSave, onOpenChange]);
+  }, [description, amount, startDate, sheet, sheets, type, frequency, category, party, activity, notes, hasEndDate, endDate, hasOccurrenceCount, occurrenceCount, isRecurring, mode, transferToSheet, onSave, onOpenChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -158,6 +159,9 @@ export function AddPlannedDialog({
       <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Add Planned Transaction</DialogTitle>
+          <DialogDescription className="sr-only">
+            Schedule a one-off or recurring income, expense, or transfer between accounts.
+          </DialogDescription>
         </DialogHeader>
 
         <div className="flex flex-col gap-3 py-2">

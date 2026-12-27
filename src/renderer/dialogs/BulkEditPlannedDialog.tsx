@@ -7,6 +7,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -104,9 +105,9 @@ export function BulkEditPlannedDialog({
           </div>
         )}
 
-        <p className="text-xs text-muted-foreground">
+        <DialogDescription className="text-xs">
           Tick the fields to apply to every selected planned group. Unticked fields stay unchanged.
-        </p>
+        </DialogDescription>
 
         <div className="flex flex-col gap-4 py-2">
           <div className="grid grid-cols-[20px_1fr] items-start gap-2">

@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -40,9 +41,9 @@ export function PlannedGroupWarningDialog({
         </DialogHeader>
         <div className="flex gap-3 rounded-md border border-fidra-warning/40 bg-fidra-warning/10 p-3">
           <AlertTriangle className="mt-0.5 h-5 w-5 shrink-0 text-fidra-warning" />
-          <p className="text-sm text-foreground">
+          <DialogDescription className="text-foreground">
             You selected the occurrence on {instanceDate ? formatDate(instanceDate) : 'this date'}. Planned occurrences are linked, so this will {action} the entire “{template.description}” group and all its linked occurrences.
-          </p>
+          </DialogDescription>
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)}>Cancel</Button>

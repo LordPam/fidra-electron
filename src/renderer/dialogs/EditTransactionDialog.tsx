@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -221,6 +222,13 @@ export function EditTransactionDialog({
       <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto overflow-x-hidden">
         <DialogHeader>
           <DialogTitle>{isConversion ? 'Convert Planned to Transaction' : 'Edit Transaction'}</DialogTitle>
+          <DialogDescription className="sr-only">
+            {isConversion
+              ? 'Review this planned occurrence before recording it in the ledger.'
+              : isTransfer
+                ? 'Changes to shared transfer details apply to both accounts.'
+                : 'Change the details of this ledger entry.'}
+          </DialogDescription>
           {!isConversion && transaction && (
             <EntityHistory entityId={transaction.id} createdAt={transaction.created_at} />
           )}

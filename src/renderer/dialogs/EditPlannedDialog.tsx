@@ -2,6 +2,7 @@ import { useState, useCallback, useEffect, useRef } from 'react';
 import {
   Dialog,
   DialogContent,
+  DialogDescription,
   DialogHeader,
   DialogTitle,
   DialogFooter,
@@ -156,7 +157,7 @@ export function EditPlannedDialog({
 
     onSave(template, updated);
     onOpenChange(false);
-  }, [template, type, amount, startDate, description, frequency, sheet, category, party, activity, notes, hasEndDate, endDate, hasOccurrenceCount, occurrenceCount, isRecurring, onSave, onOpenChange]);
+  }, [template, type, amount, startDate, description, frequency, sheet, category, party, activity, notes, hasEndDate, endDate, hasOccurrenceCount, occurrenceCount, isRecurring, mode, transferToSheet, onSave, onOpenChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -177,6 +178,9 @@ export function EditPlannedDialog({
       <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Edit Planned Transaction</DialogTitle>
+          <DialogDescription className="sr-only">
+            Change the details or schedule for this planned group.
+          </DialogDescription>
         </DialogHeader>
 
         {affectsMultipleInstances && (
