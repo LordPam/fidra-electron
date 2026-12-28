@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlannedTemplateRow } from '../../../shared/ipc-types';
 import {
   groupPlannedByActivity,
+  plannedFlowOnSheet,
   plannedGroupHasMultipleInstances,
   UNASSIGNED_ACTIVITY,
 } from '../planned-groups';
@@ -47,6 +48,25 @@ describe('planned activity grouping', () => {
       UNASSIGNED_ACTIVITY,
     ]);
     expect(groups[1].items.map((item) => item.description)).toEqual(['Coach', 'Hotel']);
+  });
+});
+
+describe('planned account visibility', () => {
+  it('shows one transfer in each involved scope with the appropriate cash-flow direction', () => {
+    const transfer = template({ transfer_target_sheet: 'Savings' });
+
+    expect(plannedFlowOnSheet(transfer, 'General')).toBe('expense');
+    expect(plannedFlowOnSheet(transfer, 'Savings')).toBe('income');
+    expect(plannedFlowOnSheet(transfer, 'All Sheets')).toBe('transfer');
+    expect(plannedFlowOnSheet(transfer, 'Reserve')).toBeNull();
+  });
+
+  it('keeps ordinary plans scoped to their own account', () => {
+    const income = template({ type: 'income' });
+
+    expect(plannedFlowOnSheet(income, 'General')).toBe('income');
+    expect(plannedFlowOnSheet(income, 'All Sheets')).toBe('income');
+    expect(plannedFlowOnSheet(income, 'Savings')).toBeNull();
   });
 });
 

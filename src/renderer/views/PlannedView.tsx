@@ -9,7 +9,6 @@ import { useSheetStore } from '@/stores/sheet-store';
 import { useCategoryStore } from '@/stores/category-store';
 import { useUndoStore } from '@/stores/undo-store';
 import { useViewZoom } from '@/hooks/useViewZoom';
-import { useSheetFiltered } from '@/hooks/useSheetFiltered';
 
 import { expandTemplate, createInstance, getNextDueDate, getOverdueDate, type PlannedInstance } from '../../shared/forecast';
 import type { ExpandedTemplate } from '@/domain/models';
@@ -56,8 +55,8 @@ import {
 } from 'lucide-react';
 import { ZoomControls } from '@/components/ZoomControls';
 import { useUndoRedoShortcuts } from '@/hooks/useUndoRedoShortcuts';
-import { toAmount } from '../../shared/money';
-import { groupPlannedByActivity, plannedGroupHasMultipleInstances, UNASSIGNED_ACTIVITY } from '@/services/planned-groups';
+import { fromPence, toAmount, toPence } from '../../shared/money';
+import { groupPlannedByActivity, plannedFlowOnSheet, plannedGroupHasMultipleInstances, UNASSIGNED_ACTIVITY } from '@/services/planned-groups';
 
 const HORIZON_DAYS = 180;
 
@@ -141,14 +140,12 @@ export default function PlannedView() {
   const horizon = addDaysToToday(HORIZON_DAYS);
   const today = todayISO();
 
-  // Filter templates by current sheet
-  const getTargetSheet = useCallback((t: PlannedTemplateRow) => t.target_sheet, []);
-  const sheetFiltered = useSheetFiltered(templates, currentSheet, getTargetSheet);
-
   // Expand each template into its instances, filter out completed ones with no future instances
   const expanded: ExpandedTemplate[] = useMemo(() => {
-    return sheetFiltered
-      .map((template) => {
+    return templates
+      .flatMap((template) => {
+        const flow = plannedFlowOnSheet(template, currentSheet);
+        if (!flow) return [];
         const futureInstances = expandTemplate(template, horizon);
         const overdueDate = getOverdueDate(template);
         // Prepend a synthetic instance for the overdue date if it's not already covered
@@ -161,17 +158,18 @@ export default function PlannedView() {
           };
           instances = [overdueInstance, ...futureInstances];
         }
-        return {
+        return [{
           template,
+          flow,
           instances,
           nextDue: getNextDueDate(template),
           overdueDate,
-        };
+        }];
       })
       .filter(({ instances, nextDue, overdueDate }) =>
         instances.length > 0 || nextDue !== null || overdueDate !== null
       );
-  }, [sheetFiltered, horizon]);
+  }, [templates, currentSheet, horizon]);
 
   const activityGroups = useMemo(
     () => groupPlannedByActivity(expanded, (entry) => entry.template),
@@ -198,24 +196,24 @@ export default function PlannedView() {
 
   // Summary stats for the balance card
   const plannedSummary = useMemo(() => {
-    let totalIncome = 0;
-    let totalExpenses = 0;
+    let incomePence = 0;
+    let expensePence = 0;
     let overdueCount = 0;
 
-    for (const { template, instances, overdueDate } of expanded) {
+    for (const { flow, instances, overdueDate } of expanded) {
       for (const inst of instances) {
-        const amount = toAmount(inst.transaction.amount);
-        if (template.type === 'income') totalIncome += amount;
-        else totalExpenses += amount;
+        const amount = toPence(inst.transaction.amount);
+        if (flow === 'income') incomePence += amount;
+        if (flow === 'expense') expensePence += amount;
       }
       if (overdueDate !== null) overdueCount++;
     }
 
     return {
       templateCount: expanded.length,
-      totalIncome,
-      totalExpenses,
-      net: totalIncome - totalExpenses,
+      totalIncome: fromPence(incomePence),
+      totalExpenses: fromPence(expensePence),
+      net: fromPence(incomePence - expensePence),
       overdueCount,
     };
   }, [expanded]);
@@ -225,11 +223,11 @@ export default function PlannedView() {
     if (!selectedTemplateId) return null;
     const entry = expanded.find((ex) => ex.template.id === selectedTemplateId);
     if (!entry) return null;
-    const { template, nextDue } = entry;
+    const { template, flow, nextDue } = entry;
     return {
       description: template.description,
       amount: toAmount(template.amount),
-      type: template.type,
+      flow,
       party: template.party,
       nextDue,
     };
@@ -696,10 +694,13 @@ export default function PlannedView() {
                         </React.Fragment>
                       );
                     }
-                    const { entry: { template, instances, nextDue, overdueDate }, idx } = item;
+                    const { entry: { template, flow, instances, nextDue, overdueDate }, idx } = item;
                   const isExpanded = expandedIds.has(template.id);
                   const isSelected = selectedTemplateIds.has(template.id);
                   const isOverdue = overdueDate !== null;
+                  const transferRoute = template.transfer_target_sheet
+                    ? `${template.target_sheet} → ${template.transfer_target_sheet}`
+                    : null;
 
                   return (
                     <React.Fragment key={template.id}>
@@ -756,17 +757,20 @@ export default function PlannedView() {
                             </td>
                             <td className={cn('px-4 py-3 font-medium', isOverdue && 'text-fidra-warning')}>
                               {template.description}
+                              {!showSheetColumn && transferRoute && (
+                                <span className="block text-xs font-normal text-muted-foreground">{transferRoute}</span>
+                              )}
                             </td>
                             <td className="px-4 py-3 text-muted-foreground truncate max-w-[150px]">{template.party || ''}</td>
                             <td className={cn(
                               'px-4 py-3 text-right tabular-nums font-mono',
-                              isOverdue ? 'text-fidra-warning' : template.type === 'income' ? 'text-fidra-positive' : 'text-fidra-negative',
+                              isOverdue ? 'text-fidra-warning' : flow === 'income' ? 'text-fidra-positive' : flow === 'expense' && 'text-fidra-negative',
                             )}>
-                              {isOverdue && (template.type === 'income' ? '+' : '\u2212')}
+                              {(isOverdue || transferRoute) && (flow === 'income' ? '+' : flow === 'expense' && '\u2212')}
                               {formatCurrency(template.amount)}
                             </td>
                             {showSheetColumn && (
-                              <td className="px-4 py-3 text-muted-foreground">{template.target_sheet}</td>
+                              <td className="px-4 py-3 text-muted-foreground">{transferRoute ?? template.target_sheet}</td>
                             )}
                             <td className="px-4 py-3 text-muted-foreground">{capitalise(template.frequency)}</td>
                             <td className={cn('px-4 py-3', isOverdue ? 'text-fidra-warning' : 'text-muted-foreground')}>
@@ -845,12 +849,14 @@ export default function PlannedView() {
                                 <td className="px-4 py-2" />
                                 <td className={cn(
                                   'px-4 py-2 text-right tabular-nums font-mono',
-                                  template.type === 'income' ? 'text-fidra-positive/70' : 'text-fidra-negative/70',
+                                  flow === 'income' ? 'text-fidra-positive/70' : flow === 'expense' && 'text-fidra-negative/70',
                                 )}>
                                   {formatCurrency(inst.transaction.amount)}
                                 </td>
                                 {showSheetColumn && <td className="px-4 py-2" />}
-                                <td className="px-4 py-2 text-muted-foreground text-xs">{capitalise(inst.transaction.type)}</td>
+                                <td className="px-4 py-2 text-muted-foreground text-xs">
+                                  {transferRoute ? 'Transfer' : capitalise(flow)}
+                                </td>
                                 <td className="px-4 py-2">
                                   <div className="flex items-center gap-1">
                                     <span className="inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium bg-fidra-teal/15 text-fidra-teal">
@@ -968,7 +974,7 @@ export default function PlannedView() {
                 </p>
                 <p className={cn(
                   'text-xl font-display font-bold tabular-nums',
-                  selectedTemplateDetails.type === 'income' ? 'text-fidra-positive' : 'text-fidra-negative',
+                  selectedTemplateDetails.flow === 'income' ? 'text-fidra-positive' : selectedTemplateDetails.flow === 'expense' && 'text-fidra-negative',
                 )}>
                   {formatCurrency(selectedTemplateDetails.amount)}
                 </p>
