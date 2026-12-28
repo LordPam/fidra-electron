@@ -141,8 +141,11 @@ export interface MonthViewRow extends ActivityRow {
 }
 
 // Planned view types
+export type PlannedFlow = 'income' | 'expense' | 'transfer';
+
 export interface ExpandedTemplate {
   template: import('../../shared/ipc-types').PlannedTemplateRow;
+  flow: PlannedFlow;
   instances: import('../../shared/forecast').PlannedInstance[];
   nextDue: string | null;
   overdueDate: string | null;

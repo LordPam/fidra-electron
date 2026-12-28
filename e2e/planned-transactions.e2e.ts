@@ -149,3 +149,45 @@ test('planned transfer dialogs describe their actions and save the selected dest
     { sheet: 'Reserve', type: 'income', linked_id: expect.any(String) },
   ]);
 });
+
+test('a planned transfer appears on both accounts and once in All Sheets', async ({ window }) => {
+  await window.evaluate(async () => {
+    await window.api.createSheet('visibility-savings', 'Savings');
+    await window.api.createSheet('visibility-reserve', 'Reserve');
+  });
+  await goToPlanned(window);
+
+  const selector = window.getByTestId('sidebar-sheet-selector');
+  const selectAccount = async (name: string) => {
+    await selector.click();
+    await window.getByRole('option', { name, exact: true }).click();
+  };
+
+  await selectAccount('Savings');
+  await window.getByRole('button', { name: 'Add Planned', exact: true }).click();
+  const dialog = window.getByRole('dialog', { name: 'Add Planned Transaction' });
+  await dialog.getByRole('button', { name: 'Transfer', exact: true }).click();
+  await dialog.getByPlaceholder('Description').fill('Move money to savings');
+  await dialog.getByPlaceholder('0.00').fill('25.00');
+  await dialog.getByRole('combobox').first().click();
+  await window.getByRole('option', { name: 'General', exact: true }).click();
+  await dialog.getByRole('combobox').nth(1).click();
+  await window.getByRole('option', { name: 'Savings', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save', exact: true }).click();
+
+  const transfer = window.getByRole('row').filter({ hasText: 'Move money to savings' });
+  const net = window.getByText('Net Planned', { exact: true }).locator('..');
+  await expect(transfer).toContainText('General → Savings');
+  await expect(net).toContainText('+£25.00');
+
+  await selectAccount('General');
+  await expect(transfer).toContainText('General → Savings');
+  await expect(net).toContainText('-£25.00');
+
+  await selectAccount('All Sheets');
+  await expect(transfer).toHaveCount(1);
+  await expect(net).toContainText('£0.00');
+
+  await selectAccount('Reserve');
+  await expect(transfer).toHaveCount(0);
+});

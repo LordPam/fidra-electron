@@ -1,6 +1,15 @@
 import type { PlannedTemplateRow } from '../../shared/ipc-types';
+import type { PlannedFlow } from '../domain/models';
 
 export const UNASSIGNED_ACTIVITY = 'No activity';
+
+export function plannedFlowOnSheet(template: PlannedTemplateRow, sheet: string): PlannedFlow | null {
+  const destination = template.transfer_target_sheet;
+  if (sheet === 'All Sheets') return destination ? 'transfer' : template.type;
+  if (sheet === template.target_sheet) return destination ? 'expense' : template.type;
+  if (sheet === destination) return 'income';
+  return null;
+}
 
 export interface PlannedActivityGroup<T> {
   activity: string;
