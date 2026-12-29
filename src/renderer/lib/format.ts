@@ -13,6 +13,11 @@ export function formatCurrency(amount: string | number): string {
   return currencyFormatter.format(fromPence(pence));
 }
 
+export function formatSignedCurrency(amount: string | number, type: 'income' | 'expense'): string {
+  const magnitude = Math.abs(parsePence(amount) ?? 0);
+  return (type === 'income' ? '+' : '−') + formatCurrency(fromPence(magnitude));
+}
+
 const dateFormatter = new Intl.DateTimeFormat('en-GB', {
   day: 'numeric',
   month: 'short',

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, useCallback, useRef } from 'react';
 import type { RowSelectionState } from '@tanstack/react-table';
-import type { TransactionRow } from '../../shared/ipc-types';
+import type { PlannedTemplateRow, TransactionRow } from '../../shared/ipc-types';
 
 import { useTransactionStore } from '@/stores/transaction-store';
 import { useSheetStore } from '@/stores/sheet-store';
@@ -16,7 +16,9 @@ import { useViewZoom } from '@/hooks/useViewZoom';
 import { useSheetFiltered } from '@/hooks/useSheetFiltered';
 import { searchTransactions } from '@/services/search';
 import { computeTotal, computeRunningBalances, computePendingTotal } from '@/services/balance';
-import { expandTemplate, projectBalance, type PlannedInstance } from '../../shared/forecast';
+import { projectBalance } from '../../shared/forecast';
+import { projectPlannedRows, type ProjectedPlannedInstance } from '@/services/planned-groups';
+import { indexTransferCounterparts } from '@/services/transfer';
 import {
   createAddTransactionCommand,
   createBulkAddTransactionsCommand,
@@ -27,6 +29,7 @@ import {
   createBulkDeleteCommand,
   createBulkEditCommand,
   createConvertPlannedCommand,
+  createConvertPlannedTransferCommand,
   createAddSheetCommand,
   createRenameSheetCommand,
   createReorderSheetsCommand,
@@ -35,7 +38,6 @@ import {
   createSetCategoriesCommand,
   createCsvImportCommand,
 } from '@/services/undo';
-import type { PlannedTemplateRow } from '../../shared/ipc-types';
 import { defaultStatusForType } from '../../shared/transaction-rules';
 import { getUniqueValues } from '@/lib/autocomplete';
 import { cn } from '@/lib/utils';
@@ -66,10 +68,9 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { Layers, Tags, PanelLeftClose, PanelLeft, RotateCcw, CalendarDays, FileDown, ChevronDown, FileSpreadsheet, FileText, Palette, Image } from 'lucide-react';
+import { Layers, Tags, PanelLeftClose, PanelLeft, CalendarDays, FileDown, ChevronDown, FileSpreadsheet, FileText, Palette, Image } from 'lucide-react';
 import { ZoomControls } from '@/components/ZoomControls';
 import { useUndoRedoShortcuts } from '@/hooks/useUndoRedoShortcuts';
-import { toAmount } from '../../shared/money';
 
 
 export default function TransactionsView() {
@@ -93,7 +94,10 @@ export default function TransactionsView() {
   const [editingTransaction, setEditingTransaction] = useState<TransactionRow | null>(null);
   const [showEditDialog, setShowEditDialog] = useState(false);
   // When converting a planned instance, track the source so we can mark fulfilled on save
-  const convertingInstanceRef = useRef<PlannedInstance | null>(null);
+  const convertingInstanceRef = useRef<{
+    instance: ProjectedPlannedInstance;
+    transferTemplate: PlannedTemplateRow | null;
+  } | null>(null);
   const [showBulkEditDialog, setShowBulkEditDialog] = useState(false);
   const [showSheetsDialog, setShowSheetsDialog] = useState(false);
   const [showCategoriesDialog, setShowCategoriesDialog] = useState(false);
@@ -142,15 +146,17 @@ export default function TransactionsView() {
     document.body.style.userSelect = 'none';
   }, [addFormWidth, setAddFormWidth]);
 
-  // Load data on mount and when sheet changes
-  useViewData([loadSheets, loadCategories, loadPlanned], loadAll, currentSheet);
+  // The table is sheet-scoped, but transfer partners live on a different sheet.
+  useViewData([loadSheets, loadCategories, loadPlanned], loadAll, 'All Sheets');
+  const getSheet = useCallback((t: TransactionRow) => t.sheet, []);
+  const sheetFiltered = useSheetFiltered(transactions, currentSheet, getSheet);
 
   // Load attachment counts when the set of transaction IDs changes
   const transactionIdKey = useMemo(() => {
-    const ids = transactions.map((t) => t.id);
+    const ids = sheetFiltered.map((t) => t.id);
     ids.sort();
     return ids.join(',');
-  }, [transactions]);
+  }, [sheetFiltered]);
 
   useEffect(() => {
     if (!transactionIdKey) {
@@ -200,39 +206,38 @@ export default function TransactionsView() {
     }
   }, [selectedIds, attachmentPanelTxId, transactions]);
 
-  // Filter pipeline
-  const getSheet = useCallback((t: TransactionRow) => t.sheet, []);
-  const sheetFiltered = useSheetFiltered(transactions, currentSheet, getSheet);
+  const horizon = new Date();
+  horizon.setDate(horizon.getDate() + horizonDays);
+  const horizonDate = `${horizon.getFullYear()}-${String(horizon.getMonth() + 1).padStart(2, '0')}-${String(horizon.getDate()).padStart(2, '0')}`;
 
-  // Always expand planned templates so DOM is stable for height transitions
-  // Also build a lookup map from planned transaction ID → PlannedInstance for conversion
-  const plannedInstanceMapRef = useRef<Map<string, PlannedInstance>>(new Map());
-  const mergedTransactions = useMemo(() => {
-    const today = new Date();
-    const horizon = new Date(today);
-    horizon.setDate(horizon.getDate() + horizonDays);
-    const horizonDate = `${horizon.getFullYear()}-${String(horizon.getMonth() + 1).padStart(2, '0')}-${String(horizon.getDate()).padStart(2, '0')}`;
-
-    const filteredTemplates = currentSheet === 'All Sheets'
-      ? templates
-      : templates.filter((t) => t.target_sheet === currentSheet);
-
-    const plannedInstances = filteredTemplates.flatMap((t) => expandTemplate(t, horizonDate));
-
-    const instanceMap = new Map<string, PlannedInstance>();
-    for (const inst of plannedInstances) {
-      instanceMap.set(inst.transaction.id, inst);
+  // Keep planned rows mounted so the visibility toggle can animate them.
+  const plannedInstances = useMemo(
+    () => projectPlannedRows(templates, currentSheet, horizonDate),
+    [templates, currentSheet, horizonDate],
+  );
+  const plannedInstancesById = useMemo(
+    () => new Map(plannedInstances.map((instance) => [instance.transaction.id, instance])),
+    [plannedInstances],
+  );
+  const counterparts = useMemo(() => indexTransferCounterparts(transactions), [transactions]);
+  const transferAccounts = useMemo(() => {
+    const accounts = new Map<string, string | null>();
+    for (const row of sheetFiltered) {
+      if (row.linked_id) accounts.set(row.id, counterparts.get(row.id)?.sheet ?? null);
     }
-    plannedInstanceMapRef.current = instanceMap;
-
-    const plannedTransactions = plannedInstances.map((inst) => inst.transaction);
-    const sortedPlanned = plannedTransactions.sort((a, b) => a.date.localeCompare(b.date));
-    return [...sortedPlanned, ...sheetFiltered];
-  }, [sheetFiltered, horizonDays, templates, currentSheet]);
-
-  const searchFiltered = useMemo(() => {
-    return searchTransactions(mergedTransactions, searchQuery);
-  }, [mergedTransactions, searchQuery]);
+    for (const { transaction, counterpartSheet } of plannedInstances) {
+      if (counterpartSheet !== null) accounts.set(transaction.id, counterpartSheet);
+    }
+    return accounts;
+  }, [sheetFiltered, counterparts, plannedInstances]);
+  const mergedTransactions = useMemo(() => {
+    const planned = plannedInstances.map((instance) => instance.transaction).sort((a, b) => a.date.localeCompare(b.date));
+    return [...planned, ...sheetFiltered];
+  }, [plannedInstances, sheetFiltered]);
+  const searchFiltered = useMemo(
+    () => searchTransactions(mergedTransactions, searchQuery, transferAccounts),
+    [mergedTransactions, searchQuery, transferAccounts],
+  );
 
   // Balances
   const balanceSource = filteredBalanceMode ? searchFiltered : sheetFiltered;
@@ -240,37 +245,12 @@ export default function TransactionsView() {
   const pending = useMemo(() => computePendingTotal(balanceSource), [balanceSource]);
   const runningBalances = useMemo(() => computeRunningBalances(sheetFiltered), [sheetFiltered]);
 
-  // Projected balance (current balance + planned instances up to horizon)
   const projectedBalance = useMemo(() => {
     if (!showPlanned) return null;
-
-    // Start from balance minus pending expenses
-    const base = balance - pending;
-
-    if (filteredBalanceMode && searchQuery) {
-      // When filtered balance is on, sum planned transactions visible in searchFiltered
-      let projected = base;
-      for (const t of searchFiltered) {
-        if (t.status === 'planned') {
-          const amount = toAmount(t.amount);
-          projected += t.type === 'income' ? amount : -amount;
-        }
-      }
-      return projected;
-    }
-
-    const today = new Date();
-    const horizon = new Date(today);
-    horizon.setDate(horizon.getDate() + horizonDays);
-    const horizonDate = `${horizon.getFullYear()}-${String(horizon.getMonth() + 1).padStart(2, '0')}-${String(horizon.getDate()).padStart(2, '0')}`;
-
-    const filteredTemplates = currentSheet === 'All Sheets'
-      ? templates
-      : templates.filter((t) => t.target_sheet === currentSheet);
-
-    const instances = filteredTemplates.flatMap((t) => expandTemplate(t, horizonDate));
-    return projectBalance(base, instances, horizonDate);
-  }, [showPlanned, horizonDays, templates, currentSheet, balance, pending, filteredBalanceMode, searchQuery, searchFiltered]);
+    const visibleIds = filteredBalanceMode && searchQuery ? new Set(searchFiltered.map(({ id }) => id)) : null;
+    const instances = visibleIds ? plannedInstances.filter(({ transaction }) => visibleIds.has(transaction.id)) : plannedInstances;
+    return projectBalance(balance - pending, instances, horizonDate);
+  }, [showPlanned, plannedInstances, horizonDate, balance, pending, filteredBalanceMode, searchQuery, searchFiltered]);
 
   // Selected transactions for summary & bulk operations
   const selectedTransactions = useMemo(() => {
@@ -280,9 +260,9 @@ export default function TransactionsView() {
   }, [selectedIds, searchFiltered]);
 
   // Autocomplete data
-  const descriptionSuggestions = useMemo(() => getUniqueValues(transactions, 'description'), [transactions]);
-  const partySuggestions = useMemo(() => getUniqueValues(transactions, 'party'), [transactions]);
-  const activitySuggestions = useMemo(() => getUniqueValues(transactions, 'activity'), [transactions]);
+  const descriptionSuggestions = useMemo(() => getUniqueValues(sheetFiltered, 'description'), [sheetFiltered]);
+  const partySuggestions = useMemo(() => getUniqueValues(sheetFiltered, 'party'), [sheetFiltered]);
+  const activitySuggestions = useMemo(() => getUniqueValues(sheetFiltered, 'activity'), [sheetFiltered]);
 
   const sheetNames = useMemo(() => sheets.map((s) => s.name), [sheets]);
   const showSheetColumn = currentSheet === 'All Sheets' && sheets.length >= 2;
@@ -307,11 +287,17 @@ export default function TransactionsView() {
 
   const handleEditTransaction = useCallback(
     async (_original: TransactionRow, updated: TransactionRow) => {
-      const instance = convertingInstanceRef.current;
-      if (instance) {
-        // Converting a planned instance: add as new transaction + mark fulfilled
-        convertingInstanceRef.current = null;
+      const conversion = convertingInstanceRef.current;
+      if (conversion) {
+        const { instance, transferTemplate } = conversion;
+        if (transferTemplate) {
+          await execute(createConvertPlannedTransferCommand(transferTemplate, instance.instanceDate, updated));
+          return;
+        }
         const template = templates.find((t) => t.id === instance.templateId);
+        if (template?.transfer_target_sheet) {
+          throw new Error('This plan is now an internal transfer. Reopen the occurrence to continue.');
+        }
         if (template) {
           let updatedTemplate: PlannedTemplateRow | null = null;
           if (template.frequency !== 'once') {
@@ -456,22 +442,26 @@ export default function TransactionsView() {
     [execute],
   );
 
-  const handleEdit = useCallback((transaction: TransactionRow) => {
+  const handleEdit = useCallback(async (transaction: TransactionRow) => {
     if (transaction.status === 'planned') {
       // Convert planned instance to a new real transaction
-      const instance = plannedInstanceMapRef.current.get(transaction.id);
+      const instance = plannedInstancesById.get(transaction.id);
       if (!instance) return;
-      convertingInstanceRef.current = instance;
+      const template = templates.find((item) => item.id === instance.templateId);
+      if (instance.counterpartSheet && !template?.transfer_target_sheet) return;
+      const settings = instance.counterpartSheet ? await window.api.getTransactionSettings() : null;
       const now = new Date().toISOString();
       const newTx: TransactionRow = {
         ...transaction,
         id: crypto.randomUUID(),
+        date: settings?.dateOnPlannedConversion ? now.slice(0, 10) : transaction.date,
         status: defaultStatusForType(transaction.type),
         version: 1,
         created_at: now,
         modified_at: null,
         modified_by: null,
       };
+      convertingInstanceRef.current = { instance, transferTemplate: template?.transfer_target_sheet ? template : null };
       setEditingTransaction(newTx);
       setShowEditDialog(true);
     } else {
@@ -479,7 +469,7 @@ export default function TransactionsView() {
       setEditingTransaction(transaction);
       setShowEditDialog(true);
     }
-  }, []);
+  }, [plannedInstancesById, templates]);
 
   const handleBulkEdit = useCallback((txns: TransactionRow[]) => {
     if (txns.length < 2) return;
@@ -665,7 +655,7 @@ export default function TransactionsView() {
         if (isMod) e.preventDefault();
         const selected = Object.keys(selectedIds).filter((id) => selectedIds[id]);
         if (selected.length > 0) {
-          const toDelete = transactions.filter((t) => selected.includes(t.id));
+          const toDelete = sheetFiltered.filter((t) => selected.includes(t.id));
           if (toDelete.length > 0) handleDeleteTransactions(toDelete);
         }
         return;
@@ -708,7 +698,7 @@ export default function TransactionsView() {
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
   }, [
-    selectedIds, transactions, searchFiltered,
+    selectedIds, sheetFiltered, searchFiltered,
     handleDeleteTransactions, handleDuplicateTransactions, handleApprove, handleReject, handleEdit, handleBulkEdit,
     selectedTransactions, attachmentPanelTxId, showPlanned,
   ]);
@@ -1064,7 +1054,8 @@ export default function TransactionsView() {
             <TransactionTable
               ref={tableRef}
               transactions={searchFiltered}
-              allTransactions={transactions}
+              counterparts={counterparts}
+              transferAccounts={transferAccounts}
               runningBalances={runningBalances}
               showSheetColumn={showSheetColumn}
               showPlanned={showPlanned}
@@ -1121,9 +1112,13 @@ export default function TransactionsView() {
       {/* Dialogs */}
       <EditTransactionDialog
         open={showEditDialog}
-        onOpenChange={setShowEditDialog}
+        onOpenChange={(open) => {
+          setShowEditDialog(open);
+          if (!open) convertingInstanceRef.current = null;
+        }}
         transaction={editingTransaction}
         isConversion={convertingInstanceRef.current !== null}
+        plannedCounterpartSheet={convertingInstanceRef.current?.instance.counterpartSheet}
         incomeCategories={incomeCategories}
         expenseCategories={expenseCategories}
         sheets={sheetNames}

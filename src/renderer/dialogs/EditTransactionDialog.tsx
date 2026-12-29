@@ -33,13 +33,14 @@ interface EditTransactionDialogProps {
   onOpenChange: (open: boolean) => void;
   transaction: TransactionRow | null;
   isConversion?: boolean;
+  plannedCounterpartSheet?: string | null;
   incomeCategories: string[];
   expenseCategories: string[];
   sheets: string[];
   descriptionSuggestions: string[];
   partySuggestions: string[];
   activitySuggestions: string[];
-  onSave: (original: TransactionRow, updated: TransactionRow) => void;
+  onSave: (original: TransactionRow, updated: TransactionRow) => void | Promise<void>;
 }
 
 export function EditTransactionDialog({
@@ -47,6 +48,7 @@ export function EditTransactionDialog({
   onOpenChange,
   transaction,
   isConversion = false,
+  plannedCounterpartSheet,
   incomeCategories,
   expenseCategories,
   sheets,
@@ -71,7 +73,10 @@ export function EditTransactionDialog({
   const [counterpartSheet, setCounterpartSheet] = useState<string | null>(null);
   const amountRef = useRef<HTMLInputElement>(null);
 
-  const isTransfer = transaction?.linked_id != null;
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const isTransfer = transaction?.linked_id != null || plannedCounterpartSheet != null;
 
   // Initialize form fields only when the dialog opens, not when the prop
   // reference changes mid-edit (which happens during sync refreshes).
@@ -93,6 +98,7 @@ export function EditTransactionDialog({
       setSheet(transaction.sheet);
       setStatus(transaction.status);
       setFieldErrors({});
+      setSaveError(null);
       setCounterpartSheet(null);
       window.api.getAttachments(transaction.id).then((rows) => {
         setAttachments(rows);
@@ -164,8 +170,8 @@ export function EditTransactionDialog({
     await window.api.openAttachment(id);
   }, []);
 
-  const handleSave = useCallback(() => {
-    if (!transaction) return;
+  const handleSave = useCallback(async () => {
+    if (!transaction || savingRef.current) return;
 
     const errors: Record<string, boolean> = {};
     if (!isPositiveAmount(amount)) errors.amount = true;
@@ -198,8 +204,18 @@ export function EditTransactionDialog({
       modified_by: isConversion ? null : 'local',
     };
 
-    onSave(transaction, updated);
-    onOpenChange(false);
+    savingRef.current = true;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await onSave(transaction, updated);
+      onOpenChange(false);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    } finally {
+      savingRef.current = false;
+      setSaving(false);
+    }
   }, [transaction, type, amount, date, description, category, party, reference, activity, notes, sheet, status, isConversion, onSave, onOpenChange]);
 
   // Cmd+S to save
@@ -218,7 +234,7 @@ export function EditTransactionDialog({
   if (!transaction) return null;
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={(next) => { if (!savingRef.current) onOpenChange(next); }}>
       <DialogContent className="max-w-md max-h-[90vh] overflow-y-auto overflow-x-hidden">
         <DialogHeader>
           <DialogTitle>{isConversion ? 'Convert Planned to Transaction' : 'Edit Transaction'}</DialogTitle>
@@ -241,7 +257,7 @@ export function EditTransactionDialog({
               <ArrowRightLeft className="h-3.5 w-3.5 shrink-0" />
               <span>
                 Transfer {type === 'expense' ? 'to' : 'from'}{' '}
-                <span className="font-medium text-foreground">{counterpartSheet || '…'}</span>
+                <span className="font-medium text-foreground">{plannedCounterpartSheet ?? counterpartSheet ?? '…'}</span>
               </span>
             </div>
           )}
@@ -452,11 +468,12 @@ export function EditTransactionDialog({
           </div>
         </div>
 
+        {saveError && <p className="text-sm text-destructive" role="alert">{saveError}</p>}
         <DialogFooter>
-          <Button variant="outline" onClick={() => onOpenChange(false)}>
+          <Button variant="outline" disabled={saving} onClick={() => onOpenChange(false)}>
             Cancel
           </Button>
-          <Button onClick={handleSave}>{isConversion ? 'Add Transaction' : 'Save'}</Button>
+          <Button onClick={handleSave} disabled={saving}>{isConversion ? 'Add Transaction' : 'Save'}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

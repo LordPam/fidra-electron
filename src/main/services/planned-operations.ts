@@ -1,4 +1,9 @@
-import { idSchema, plannedTemplateBulkSaveSchema, plannedTemplateRowSchema } from '../../shared/ipc-schemas';
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import { idSchema, plannedTemplateBulkSaveSchema, plannedTemplateRowSchema, plannedTransferConversionSchema } from '../../shared/ipc-schemas';
+import { expandTemplate } from '../../shared/forecast';
+import { getPlannedTransferConversionRows } from '../../shared/planned-transfer';
+import { transactionsDelete, transactionsSaveTransfer } from './transaction-operations';
 import { assertSheetsExist } from './referential-integrity';
 import { logPlannedCreated, logPlannedUpdated, logPlannedDeleted, logBulkPlannedSaved } from './audit-service';
 import type { WindowContext } from '../window/window-context';
@@ -75,4 +80,43 @@ export function plannedDelete(ctx: WindowContext, id: unknown) {
   const result = ctx.repos.planned.remove(validId);
   logPlannedDeleted(ctx, validId);
   return result;
+}
+
+export function plannedApplyTransferConversion(ctx: WindowContext, raw: unknown, action: unknown): void {
+  assertApplicationPermission(ctx, 'ledgerUse');
+  const conversion = plannedTransferConversionSchema.parse(raw);
+  const direction = z.enum(['record', 'undo']).parse(action);
+  const { template, occurrenceDate, linkedId } = conversion;
+  const { expense, income, planAfter } = getPlannedTransferConversionRows(conversion);
+
+  ctx.sqlite.transaction(() => {
+    const plan = ctx.plannedRepo.getById(template.id);
+    const pair = ctx.repos.transactions.getByLinkedId(linkedId);
+    if (direction === 'record') {
+      if (!isDeepStrictEqual(plan, template)) throw new Error('This plan changed. Reopen the occurrence to continue.');
+      if (!expandTemplate(template, occurrenceDate, true).some((item) => item.instanceDate === occurrenceDate)) {
+        throw new Error('This planned transfer occurrence is no longer available.');
+      }
+      if (pair.length || ctx.repos.transactions.getById(expense.id) || ctx.repos.transactions.getById(income.id)) {
+        throw new Error('This transfer was already recorded.');
+      }
+
+      transactionsSaveTransfer(ctx, expense, income);
+      if (planAfter) plannedSave(ctx, planAfter);
+      else plannedDelete(ctx, template.id);
+      return;
+    }
+
+    if (!isDeepStrictEqual(plan, planAfter) || pair.length !== 2 ||
+      !isDeepStrictEqual(pair.find((entry) => entry.id === expense.id), expense) ||
+      !isDeepStrictEqual(pair.find((entry) => entry.id === income.id), income)) {
+      throw new Error('The plan or recorded transfer has changed and cannot be undone.');
+    }
+    // Attachments need their own Undo first so added files cannot be lost here.
+    if (pair.some((entry) => ctx.repos.attachments.getForTransaction(entry.id).length > 0)) {
+      throw new Error('Remove the transfer attachments before undoing the conversion.');
+    }
+    plannedSave(ctx, template);
+    transactionsDelete(ctx, expense.id);
+  })();
 }

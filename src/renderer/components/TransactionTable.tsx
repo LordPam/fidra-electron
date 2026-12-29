@@ -10,7 +10,7 @@ import {
   type OnChangeFn,
 } from '@tanstack/react-table';
 import type { TransactionRow } from '../../shared/ipc-types';
-import { formatCurrency, formatDate } from '@/lib/format';
+import { formatCurrency, formatDate, formatSignedCurrency } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import {
   ContextMenu,
@@ -20,7 +20,8 @@ import {
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
 import { ArrowUpDown, ArrowUp, ArrowDown, Paperclip, Check, X } from 'lucide-react';
-import { isTransfer, getCounterpart } from '@/services/transfer';
+import { transferCategory } from '@/services/transfer';
+import { TransferParty } from '@/components/TransferParty';
 import { toPence } from '../../shared/money';
 
 export interface TransactionTableHandle {
@@ -30,8 +31,9 @@ export interface TransactionTableHandle {
 
 interface TransactionTableProps {
   transactions: TransactionRow[];
-  /** Full unfiltered transaction list for counterpart lookups (defaults to transactions) */
-  allTransactions?: TransactionRow[];
+  counterparts: ReadonlyMap<string, TransactionRow>;
+  /** A null account means a linked row whose other entry is unavailable. */
+  transferAccounts: ReadonlyMap<string, string | null>;
   runningBalances: Map<string, number>;
   showSheetColumn: boolean;
   showPlanned?: boolean;
@@ -80,7 +82,8 @@ export const TransactionTable = forwardRef<TransactionTableHandle, TransactionTa
   function TransactionTable(
     {
       transactions,
-      allTransactions,
+      counterparts,
+      transferAccounts,
       runningBalances,
       showSheetColumn,
       showPlanned = false,
@@ -166,10 +169,6 @@ export const TransactionTable = forwardRef<TransactionTableHandle, TransactionTa
       setFocusedRow: applyFocusRing,
       setSelectedRows: applySelectedRows,
     }), [applyFocusRing, applySelectedRows]);
-
-    // Use ref for full transaction list (for counterpart lookups across sheets)
-    const allTxnsRef = useRef(allTransactions ?? transactions);
-    allTxnsRef.current = allTransactions ?? transactions;
 
     // Use refs for attachment data so column defs stay stable
     const attachmentCountsRef = useRef(attachmentCounts);
@@ -397,7 +396,7 @@ export const TransactionTable = forwardRef<TransactionTableHandle, TransactionTa
             const isIncome = row.original.type === 'income';
             return (
               <span className={cn('font-mono tabular-nums', isIncome ? 'text-fidra-positive' : 'text-fidra-negative')}>
-                {isIncome ? '+' : '-'}{formatCurrency(amount)}
+                {formatSignedCurrency(amount, row.original.type)}
               </span>
             );
           },
@@ -408,7 +407,7 @@ export const TransactionTable = forwardRef<TransactionTableHandle, TransactionTa
           accessorKey: 'type',
           header: 'Type',
           cell: ({ row }) => {
-            if (isTransfer(row.original)) {
+            if (transferAccounts.has(row.original.id)) {
               return <span className="capitalize text-muted-foreground">Transfer</span>;
             }
             return <span className="capitalize">{row.original.type}</span>;
@@ -416,22 +415,14 @@ export const TransactionTable = forwardRef<TransactionTableHandle, TransactionTa
           size: 100,
         },
         {
-          accessorKey: 'category',
+          id: 'category',
+          accessorFn: (row) => transferAccounts.has(row.id) ? transferCategory(row.type) : row.category,
           header: ({ column }) => (
             <button className="flex items-center" onClick={() => column.toggleSorting()}>
               Category<SortIcon isSorted={column.getIsSorted()} />
             </button>
           ),
-          cell: ({ row, getValue }) => {
-            if (isTransfer(row.original)) {
-              const cp = getCounterpart(row.original, allTxnsRef.current);
-              const arrow = row.original.type === 'expense' ? '→' : '←';
-              return (
-                <span className="text-muted-foreground">
-                  {arrow} {cp?.sheet ?? '?'}
-                </span>
-              );
-            }
+          cell: ({ getValue }) => {
             const val = getValue<string | null>();
             return val ? <span>{val}</span> : <span className="text-fidra-slate/40">&mdash;</span>;
           },
@@ -440,7 +431,10 @@ export const TransactionTable = forwardRef<TransactionTableHandle, TransactionTa
         {
           accessorKey: 'party',
           header: 'Party',
-          cell: ({ getValue }) => {
+          cell: ({ row, getValue }) => {
+            if (transferAccounts.has(row.original.id)) {
+              return <TransferParty account={transferAccounts.get(row.original.id) ?? null} />;
+            }
             const val = getValue<string | null>();
             return val ? <span>{val}</span> : <span className="text-fidra-slate/40">&mdash;</span>;
           },
@@ -509,7 +503,7 @@ export const TransactionTable = forwardRef<TransactionTableHandle, TransactionTa
       );
 
       return cols;
-    }, [showSheetColumn, runningBalances]);
+    }, [showSheetColumn, runningBalances, transferAccounts]);
 
     const table = useReactTable({
       data: transactions,
@@ -774,8 +768,8 @@ export const TransactionTable = forwardRef<TransactionTableHandle, TransactionTa
                             View Activity
                           </ContextMenuItem>
                         )}
-                        {isTransfer(row.original) && (() => {
-                          const cp = getCounterpart(row.original, allTxnsRef.current);
+                        {(() => {
+                          const cp = counterparts.get(row.original.id);
                           return cp ? (
                             <ContextMenuItem onClick={() => onEdit(cp)}>
                               View Counterpart ({cp.sheet})

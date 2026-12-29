@@ -51,16 +51,18 @@ export function BulkEditDialog({
   activitySuggestions,
   onSave,
 }: BulkEditDialogProps) {
+  const ordinaryTransactions = useMemo(() => transactions.filter((row) => !row.linked_id), [transactions]);
+  const firstOrdinary = ordinaryTransactions[0];
   // Analyze which fields are identical
   const analysis = useMemo(() => {
     if (transactions.length < 2) return null;
     return {
-      sameType: allSame(transactions, (t) => t.type),
+      sameType: allSame(ordinaryTransactions, (t) => t.type),
       sameDate: allSame(transactions, (t) => t.date),
       sameAmount: allSame(transactions, (t) => t.amount),
       sameDescription: allSame(transactions, (t) => t.description),
-      sameCategory: allSame(transactions, (t) => t.category),
-      sameParty: allSame(transactions, (t) => t.party),
+      sameCategory: allSame(ordinaryTransactions, (t) => t.category),
+      sameParty: allSame(ordinaryTransactions, (t) => t.party),
       sameSheet: allSame(transactions, (t) => t.sheet),
       sameStatus: allSame(transactions, (t) => t.status),
       sameReference: allSame(transactions, (t) => t.reference),
@@ -68,7 +70,7 @@ export function BulkEditDialog({
       sameNotes: allSame(transactions, (t) => t.notes),
       allExpenses: transactions.every((t) => t.type === 'expense'),
     };
-  }, [transactions]);
+  }, [transactions, ordinaryTransactions]);
 
   const first = transactions[0];
 
@@ -100,7 +102,7 @@ export function BulkEditDialog({
     const updated = transactions.map((t) => {
       const changes: Partial<TransactionRow> = {};
 
-      if (analysis.sameType && type !== t.type) {
+      if (!t.linked_id && analysis.sameType && type !== t.type) {
         changes.type = type;
         if (type === 'income') changes.status = '--';
       }
@@ -115,11 +117,11 @@ export function BulkEditDialog({
         const trimmed = description.trim();
         if (trimmed && trimmed !== t.description) changes.description = trimmed;
       }
-      if (analysis.sameCategory) {
+      if (!t.linked_id && analysis.sameCategory) {
         const newCat = category || null;
         if (newCat !== t.category) changes.category = newCat;
       }
-      if (analysis.sameParty) {
+      if (!t.linked_id && analysis.sameParty) {
         const newParty = party.trim() || null;
         if (newParty !== t.party) changes.party = newParty;
       }
@@ -175,12 +177,12 @@ export function BulkEditDialog({
       return;
     }
 
-    setType(analysis.sameType ? first.type : 'expense');
+    setType(analysis.sameType ? firstOrdinary?.type ?? 'expense' : 'expense');
     setAmount(analysis.sameAmount ? first.amount : '');
     setDate(analysis.sameDate ? first.date : '');
     setDescription(analysis.sameDescription ? first.description : '');
-    setCategory(analysis.sameCategory ? first.category ?? '' : '');
-    setParty(analysis.sameParty ? first.party ?? '' : '');
+    setCategory(analysis.sameCategory ? firstOrdinary?.category ?? '' : '');
+    setParty(analysis.sameParty ? firstOrdinary?.party ?? '' : '');
     setReference(analysis.sameReference ? first.reference ?? '' : '');
     setActivity(analysis.sameActivity ? first.activity ?? '' : '');
     setNotes(analysis.sameNotes ? first.notes ?? '' : '');
@@ -192,7 +194,7 @@ export function BulkEditDialog({
           ? '--'
           : 'pending',
     );
-  }, [open, first, analysis]);
+  }, [open, first, firstOrdinary, analysis]);
 
   // Cmd+S to save
   useEffect(() => {

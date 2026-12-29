@@ -156,6 +156,14 @@ export const plannedTemplateRowSchema = z.object({
   created_at: timestampSchema,
 });
 
+export const plannedTransferConversionSchema = z.object({
+  template: plannedTemplateRowSchema,
+  occurrenceDate: dateSchema,
+  entry: transactionRowSchema,
+  incomeId: idSchema,
+  linkedId: idSchema,
+});
+
 export const sheetRowSchema = z.object({
   id: idSchema,
   name: z.string().min(1, 'a sheet must have a name'),

@@ -1,3 +1,4 @@
+import { transferCategory } from './transfer';
 import type { TransactionRow } from '../../shared/ipc-types';
 
 enum TokenType {
@@ -104,20 +105,26 @@ function toRPN(tokens: Token[]): Token[] {
   return output;
 }
 
-function getSearchableText(t: TransactionRow): string {
+function getSearchableText(t: TransactionRow, accounts?: ReadonlyMap<string, string | null>): string {
   const parts = [t.description, t.amount, t.type, t.status];
-  if (t.category) parts.push(t.category);
-  if (t.party) parts.push(t.party);
+  if (accounts?.has(t.id)) {
+    parts.push('transfer', transferCategory(t.type));
+    const account = accounts.get(t.id);
+    if (account) parts.push(account);
+  } else {
+    if (t.category) parts.push(t.category);
+    if (t.party) parts.push(t.party);
+  }
   if (t.reference) parts.push(t.reference);
   if (t.activity) parts.push(t.activity);
   if (t.notes) parts.push(t.notes);
   return parts.join(' ');
 }
 
-function compileMatcher(rpn: Token[]): (t: TransactionRow) => boolean {
+function compileMatcher(rpn: Token[], accounts?: ReadonlyMap<string, string | null>): (t: TransactionRow) => boolean {
   return (transaction: TransactionRow) => {
     const stack: boolean[] = [];
-    const text = getSearchableText(transaction).toLowerCase();
+    const text = getSearchableText(transaction, accounts).toLowerCase();
 
     for (const token of rpn) {
       if (token.type === TokenType.TERM) {
@@ -145,13 +152,14 @@ function compileMatcher(rpn: Token[]): (t: TransactionRow) => boolean {
 export function searchTransactions(
   transactions: TransactionRow[],
   query: string,
+  accounts?: ReadonlyMap<string, string | null>,
 ): TransactionRow[] {
   if (!query || !query.trim()) return transactions;
 
   try {
     const tokens = tokenize(query);
     const rpn = toRPN(tokens);
-    const matcher = compileMatcher(rpn);
+    const matcher = compileMatcher(rpn, accounts);
     return transactions.filter(matcher);
   } catch {
     return transactions;
