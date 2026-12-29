@@ -1,8 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { projectBalance } from '../../../shared/forecast';
 import type { PlannedTemplateRow } from '../../../shared/ipc-types';
 import {
   groupPlannedByActivity,
   plannedFlowOnSheet,
+  projectPlannedRows,
   plannedGroupHasMultipleInstances,
   UNASSIGNED_ACTIVITY,
 } from '../planned-groups';
@@ -76,4 +78,29 @@ describe('planned multi-instance warnings', () => {
     expect(plannedGroupHasMultipleInstances(template({ frequency: 'monthly', occurrence_count: 1 }), 1)).toBe(false);
     expect(plannedGroupHasMultipleInstances(template({ frequency: 'once' }), 2)).toBe(true);
   });
+});
+
+it('projects a single outgoing and incoming occurrence with stable IDs and zero combined impact', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-09-28T12:00:00Z'));
+  try {
+    const transfer = template({ transfer_target_sheet: 'Savings' });
+    const horizon = '2026-10-05';
+
+    const combined = projectPlannedRows([transfer], 'All Sheets', horizon);
+    const outgoing = projectPlannedRows([transfer], 'General', horizon);
+    const incoming = projectPlannedRows([transfer], 'Savings', horizon);
+
+    expect(combined).toEqual([...outgoing, ...incoming]);
+    expect(combined).toHaveLength(2);
+    expect(combined.map(({ counterpartSheet }) => counterpartSheet)).toEqual(['Savings', 'General']);
+    expect(new Set(combined.map(({ transaction }) => transaction.id)).size).toBe(2);
+    expect(projectBalance(0, outgoing, horizon)).toBe(-10);
+    expect(projectBalance(0, incoming, horizon)).toBe(10);
+    expect(projectBalance(0, combined, horizon)).toBe(0);
+    expect(projectPlannedRows([transfer], 'Reserve', horizon)).toEqual([]);
+    expect(projectPlannedRows([transfer], 'All Sheets', '2026-09-30')).toEqual([]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

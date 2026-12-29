@@ -345,6 +345,11 @@ export interface IpcChannels {
     result: boolean;
   };
 
+  'planned:applyTransferConversion': {
+    args: [conversion: import('./planned-transfer').PlannedTransferConversion, direction: 'record' | 'undo'];
+    result: void;
+  };
+
   // Activity Notes
   'activities:applyChange': {
     args: [change: import('./activity-change-types').ActivityChange];

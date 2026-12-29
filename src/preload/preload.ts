@@ -117,6 +117,9 @@ const api = {
   deletePlannedTemplate: (id: string): Promise<boolean> =>
     invoke('planned:delete', id),
 
+  applyPlannedTransferConversion: (conversion: import('../shared/planned-transfer').PlannedTransferConversion, direction: 'record' | 'undo'): Promise<void> =>
+    invoke('planned:applyTransferConversion', conversion, direction),
+
   // Activity Notes
   applyActivityChange: (change: import('../shared/activity-change-types').ActivityChange): Promise<import('../shared/activity-change-types').ActivityChange> =>
     invoke('activities:applyChange', change),

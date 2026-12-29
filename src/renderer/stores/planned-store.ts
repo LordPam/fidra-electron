@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { PlannedTransferConversion } from '../../shared/planned-transfer';
 import type { PlannedTemplateRow } from '../../shared/ipc-types';
 
 interface PlannedState {
@@ -13,6 +14,7 @@ interface PlannedState {
   updateTemplate: (data: PlannedTemplateRow) => Promise<PlannedTemplateRow>;
   bulkUpdateTemplates: (data: PlannedTemplateRow[]) => Promise<PlannedTemplateRow[]>;
   removeTemplate: (id: string) => Promise<boolean>;
+  applyTransferConversion: (conversion: PlannedTransferConversion, direction: 'record' | 'undo') => Promise<void>;
   restoreTemplate: (data: PlannedTemplateRow) => Promise<PlannedTemplateRow>;
 }
 
@@ -107,6 +109,11 @@ export const usePlannedStore = create<PlannedState>((set, get) => ({
       set({ error: String(err) });
       throw err;
     }
+  },
+
+  applyTransferConversion: async (conversion, direction) => {
+    await window.api.applyPlannedTransferConversion(conversion, direction);
+    set((state) => ({ _generation: state._generation + 1 }));
   },
 
   restoreTemplate: async (data: PlannedTemplateRow) => {

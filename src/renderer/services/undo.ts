@@ -21,7 +21,8 @@ export function createLedgerCleanupCommand(receipt: import('../../shared/ledger-
     undo: () => useLedgerCleanupStore.getState().changeHistory(receipt.id, 'undo') };
 }
 
-export function createAddTransferCommand(expense: TransactionRow, income: TransactionRow): UndoCommand {
+export function createAddTransferCommand(first: TransactionRow, second: TransactionRow): UndoCommand {
+  const [expense, income] = first.type === 'expense' ? [first, second] : [second, first];
   return {
     description: `Add transfer: ${expense.description}`,
     execute: async () => {
@@ -242,6 +243,24 @@ export function createBulkDeletePlannedCommand(templates: PlannedTemplateRow[]):
     undo: async () => {
       await usePlannedStore.getState().bulkUpdateTemplates(templates);
     },
+  };
+}
+
+export function createConvertPlannedTransferCommand(
+  template: PlannedTemplateRow,
+  occurrenceDate: string,
+  entry: TransactionRow,
+): UndoCommand {
+  const conversion = { template, occurrenceDate, entry, incomeId: crypto.randomUUID(), linkedId: crypto.randomUUID() };
+  const apply = async (direction: 'record' | 'undo') => {
+    const planned = usePlannedStore.getState();
+    await planned.applyTransferConversion(conversion, direction);
+    await Promise.all([useTransactionStore.getState().refreshAfterMutation(), planned.silentRefresh()]);
+  };
+  return {
+    description: `Record planned transfer: ${template.description}`,
+    execute: () => apply('record'),
+    undo: () => apply('undo'),
   };
 }
 

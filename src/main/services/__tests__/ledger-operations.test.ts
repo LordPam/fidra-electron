@@ -232,3 +232,63 @@ describe('atomic activity workflows', () => {
     expect(() => activitiesApplyChange(ctx, { ...input, transactions: [{ ...input.transactions[0], amount: '1.00' }] })).toThrow();
   });
 });
+
+describe('planned transfer conversion', () => {
+  function plannedTransfer(frequency: PlannedTemplateRow['frequency'] = 'once') {
+    const template = { ...plan('transfer-plan'), type: 'expense' as const, frequency, transfer_target_sheet: 'Savings' };
+    ctx.plannedRepo.save(template);
+    return {
+      template,
+      occurrenceDate: template.start_date,
+      entry: transaction('converted-out', 'Savings', 'income'),
+      incomeId: 'converted-in',
+      linkedId: 'converted-pair',
+    };
+  }
+
+  it.each(['once', 'monthly'] as const)('records and undoes a %s plan as one linked transfer, with repeatable redo', (frequency) => {
+    const conversion = plannedTransfer(frequency);
+
+    plannedOps.plannedApplyTransferConversion(ctx, conversion, 'record');
+    expect(ctx.transactionRepo.getByLinkedId(conversion.linkedId)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'converted-out', type: 'expense', sheet: 'Main', category: null }),
+      expect.objectContaining({ id: 'converted-in', type: 'income', sheet: 'Savings', category: null }),
+    ]));
+    expect(ctx.transactionRepo.getAll()).toHaveLength(2);
+    if (frequency === 'once') {
+      expect(ctx.plannedRepo.getById(conversion.template.id)).toBeNull();
+    } else {
+      expect(ctx.plannedRepo.getById(conversion.template.id)?.fulfilled_dates).toBe('["2026-10-26"]');
+    }
+
+    expect(() => plannedOps.plannedApplyTransferConversion(ctx, conversion, 'record')).toThrow('plan changed');
+    plannedOps.plannedApplyTransferConversion(ctx, conversion, 'undo');
+    expect(ctx.transactionRepo.getAll()).toHaveLength(0);
+    expect(ctx.plannedRepo.getById(conversion.template.id)).toEqual(conversion.template);
+
+    plannedOps.plannedApplyTransferConversion(ctx, conversion, 'record');
+    expect(ctx.transactionRepo.getAll()).toHaveLength(2);
+  });
+
+  it('keeps the plan and leaves no posted rows when conversion fails during fulfilment', () => {
+    const conversion = plannedTransfer();
+    ctx.sqlite.exec(`CREATE TRIGGER prevent_plan_removal BEFORE DELETE ON planned_templates
+      BEGIN SELECT RAISE(ABORT, 'plan removal failed'); END`);
+
+    expect(() => plannedOps.plannedApplyTransferConversion(ctx, conversion, 'record')).toThrow('plan removal failed');
+
+    expect(ctx.plannedRepo.getById(conversion.template.id)).toEqual(conversion.template);
+    expect(ctx.transactionRepo.getAll()).toHaveLength(0);
+  });
+
+  it('keeps a newer edit on a posted leg when a stale Undo is attempted', () => {
+    const conversion = plannedTransfer();
+    plannedOps.plannedApplyTransferConversion(ctx, conversion, 'record');
+    ctx.sqlite.prepare('UPDATE transactions SET description = ? WHERE id = ?').run('Edited elsewhere', conversion.incomeId);
+
+    expect(() => plannedOps.plannedApplyTransferConversion(ctx, conversion, 'undo')).toThrow('has changed');
+
+    expect(ctx.plannedRepo.getById(conversion.template.id)).toBeNull();
+    expect(ctx.transactionRepo.getByLinkedId(conversion.linkedId)).toHaveLength(2);
+  });
+});

@@ -13,7 +13,7 @@ import { useViewZoom } from '@/hooks/useViewZoom';
 import { expandTemplate, createInstance, getNextDueDate, getOverdueDate, type PlannedInstance } from '../../shared/forecast';
 import type { ExpandedTemplate } from '@/domain/models';
 import { getUniqueValues } from '@/lib/autocomplete';
-import { formatCurrency, formatDate } from '@/lib/format';
+import { formatCurrency, formatDate, formatSignedCurrency } from '@/lib/format';
 import {
   createAddPlannedCommand,
   createBulkAddPlannedCommand,
@@ -22,7 +22,7 @@ import {
   createEditPlannedCommand,
   createDeletePlannedCommand,
   createConvertPlannedCommand,
-  createAddTransferCommand,
+  createConvertPlannedTransferCommand,
   createAddTransactionCommand,
 } from '@/services/undo';
 import { cn } from '@/lib/utils';
@@ -41,6 +41,7 @@ import {
   ContextMenuSeparator,
   ContextMenuTrigger,
 } from '@/components/ui/context-menu';
+import { TransferParty } from '@/components/TransferParty';
 import { UndoRedoButtons } from '@/components/UndoRedoButtons';
 import {
   Plus,
@@ -103,7 +104,11 @@ export default function PlannedView() {
   const [linkedInvoiceTemplateIds, setLinkedInvoiceTemplateIds] = useState<Set<string>>(new Set());
   const [showConvertDialog, setShowConvertDialog] = useState(false);
   const [convertingTransaction, setConvertingTransaction] = useState<TransactionRow | null>(null);
-  const convertingInstanceRef = useRef<PlannedInstance | null>(null);
+  const convertingInstanceRef = useRef<{
+    instance: PlannedInstance;
+    transferTemplate: PlannedTemplateRow | null;
+    counterpartSheet: string | null;
+  } | null>(null);
   const [deletingTemplateData, setDeletingTemplateData] = useState<Map<string, { template: PlannedTemplateRow; index: number }>>(new Map());
 
   const sheetNames = useMemo(
@@ -369,32 +374,49 @@ export default function PlannedView() {
     setGroupWarning({ action, template, instanceDate });
   }, []);
 
-  const handleConvert = useCallback(async (_template: PlannedTemplateRow, instance: PlannedInstance) => {
+  const handleConvert = useCallback(async (template: PlannedTemplateRow, instance: PlannedInstance) => {
     const txSettings = await window.api.getTransactionSettings();
     const now = new Date().toISOString();
+    const destination = template.transfer_target_sheet;
+    const incoming = currentSheet === destination;
+    const type = destination ? (incoming ? 'income' : 'expense') : instance.transaction.type;
     const newTx: TransactionRow = {
       ...instance.transaction,
+      type,
+      sheet: incoming ? currentSheet : instance.transaction.sheet,
       id: crypto.randomUUID(),
       date: txSettings.dateOnPlannedConversion ? now.slice(0, 10) : instance.instanceDate,
-      status: defaultStatusForType(instance.transaction.type),
+      status: defaultStatusForType(type),
       version: 1,
       created_at: now,
       modified_at: null,
       modified_by: null,
     };
-    convertingInstanceRef.current = instance;
+    convertingInstanceRef.current = {
+      instance,
+      transferTemplate: destination ? template : null,
+      counterpartSheet: incoming ? template.target_sheet : destination,
+    };
     setConvertingTransaction(newTx);
     setShowConvertDialog(true);
-  }, []);
+  }, [currentSheet]);
 
   const handleConvertSave = useCallback(async (_original: TransactionRow, updated: TransactionRow) => {
-    const instance = convertingInstanceRef.current;
-    if (!instance) {
+    const conversion = convertingInstanceRef.current;
+    if (!conversion) {
       await execute(createAddTransactionCommand(updated));
       return;
     }
-    convertingInstanceRef.current = null;
+    const { instance, transferTemplate } = conversion;
+    if (transferTemplate) {
+      await execute(createConvertPlannedTransferCommand(transferTemplate, instance.instanceDate, updated));
+      return;
+    }
+
     const template = templates.find((t) => t.id === instance.templateId);
+    if (template?.transfer_target_sheet) {
+      throw new Error('This plan is now an internal transfer. Reopen the occurrence to continue.');
+    }
     if (template) {
       let updatedTemplate: PlannedTemplateRow | null = null;
       if (template.frequency !== 'once') {
@@ -407,49 +429,18 @@ export default function PlannedView() {
         };
       }
 
-      // Transfer template: create linked pair instead of single transaction
-      if (template.transfer_target_sheet) {
-        const linkedId = crypto.randomUUID();
-        const now = new Date().toISOString();
-        const expense: TransactionRow = {
-          ...updated,
-          type: 'expense',
-          status: 'approved',
-          linked_id: linkedId,
-          sheet: template.target_sheet,
-        };
-        const income: TransactionRow = {
-          ...updated,
-          id: crypto.randomUUID(),
-          type: 'income',
-          status: '--',
-          linked_id: linkedId,
-          sheet: template.transfer_target_sheet,
-          created_at: now,
-        };
-
-        // Mark template fulfilled then create the transfer pair
-        if (updatedTemplate) {
-          await execute(createEditPlannedCommand(template, updatedTemplate));
-        } else {
-          await execute(createDeletePlannedCommand(template));
+      let linkedInvoice: InvoiceRow | undefined;
+      try {
+        const linkedInvoices = await window.api.getInvoicesByPlannedTemplate(template.id);
+        if (linkedInvoices.length > 0 && linkedInvoices[0].status !== 'paid') {
+          linkedInvoice = linkedInvoices[0];
         }
-        await execute(createAddTransferCommand(expense, income));
-      } else {
-        let linkedInvoice: InvoiceRow | undefined;
-        try {
-          const linkedInvoices = await window.api.getInvoicesByPlannedTemplate(template.id);
-          if (linkedInvoices.length > 0 && linkedInvoices[0].status !== 'paid') {
-            linkedInvoice = linkedInvoices[0];
-          }
-        } catch { /* Non-critical */ }
+      } catch { /* Non-critical */ }
 
-        await execute(createConvertPlannedCommand(template, updatedTemplate, updated, linkedInvoice));
-      }
+      await execute(createConvertPlannedCommand(template, updatedTemplate, updated, linkedInvoice));
     } else {
       await execute(createAddTransactionCommand(updated));
     }
-    setShowConvertDialog(false);
   }, [execute, templates]);
 
   const handleCreateInvoice = useCallback(async (template: PlannedTemplateRow, instanceDate?: string) => {
@@ -661,7 +652,8 @@ export default function PlannedView() {
                   const ghosts = Array.from(deletingTemplateData.values()).sort((a, b) => a.index - b.index);
                   let offset = 0;
                   for (const { template, index } of ghosts) {
-                    if (orderedExpanded.some((ex) => ex.template.id === template.id)) continue;
+                    if (!plannedFlowOnSheet(template, currentSheet) ||
+                      orderedExpanded.some((ex) => ex.template.id === template.id)) continue;
                     const insertAt = Math.min(index + offset, items.length);
                     items.splice(insertAt, 0, { type: 'ghost', template });
                     offset++;
@@ -674,6 +666,7 @@ export default function PlannedView() {
                     previousActivity = activity;
                     if (item.type === 'ghost') {
                       const tmpl = item.template;
+                      const flow = plannedFlowOnSheet(tmpl, currentSheet);
                       return (
                         <React.Fragment key={`deleting-${tmpl.id}`}>
                           {showActivityHeader && (
@@ -685,8 +678,10 @@ export default function PlannedView() {
                             <td colSpan={colCount} className="whitespace-nowrap px-4 py-3">
                               <div className="flex items-center gap-4">
                                 <span className="text-foreground font-medium">{tmpl.description}</span>
-                                <span className={cn('font-mono tabular-nums ml-auto', tmpl.type === 'income' ? 'text-fidra-positive' : 'text-fidra-negative')}>
-                                  {formatCurrency(tmpl.amount)}
+                                <span className={cn('font-mono tabular-nums ml-auto', flow === 'income' ? 'text-fidra-positive' : flow === 'expense' && 'text-fidra-negative')}>
+                                  {flow === 'income' || flow === 'expense'
+                                    ? formatSignedCurrency(tmpl.amount, flow)
+                                    : formatCurrency(tmpl.amount)}
                                 </span>
                               </div>
                             </td>
@@ -698,9 +693,10 @@ export default function PlannedView() {
                   const isExpanded = expandedIds.has(template.id);
                   const isSelected = selectedTemplateIds.has(template.id);
                   const isOverdue = overdueDate !== null;
-                  const transferRoute = template.transfer_target_sheet
-                    ? `${template.target_sheet} → ${template.transfer_target_sheet}`
-                    : null;
+                  const destination = template.transfer_target_sheet;
+                  const transferParty = destination && (flow === 'transfer'
+                    ? `${template.target_sheet} → ${destination}`
+                    : flow === 'income' ? template.target_sheet : destination);
 
                   return (
                     <React.Fragment key={template.id}>
@@ -757,20 +753,18 @@ export default function PlannedView() {
                             </td>
                             <td className={cn('px-4 py-3 font-medium', isOverdue && 'text-fidra-warning')}>
                               {template.description}
-                              {!showSheetColumn && transferRoute && (
-                                <span className="block text-xs font-normal text-muted-foreground">{transferRoute}</span>
-                              )}
                             </td>
-                            <td className="px-4 py-3 text-muted-foreground truncate max-w-[150px]">{template.party || ''}</td>
+                            <td className="px-4 py-3 text-muted-foreground truncate max-w-[150px]">
+                              {transferParty ? <TransferParty account={transferParty} /> : template.party}
+                            </td>
                             <td className={cn(
                               'px-4 py-3 text-right tabular-nums font-mono',
                               isOverdue ? 'text-fidra-warning' : flow === 'income' ? 'text-fidra-positive' : flow === 'expense' && 'text-fidra-negative',
                             )}>
-                              {(isOverdue || transferRoute) && (flow === 'income' ? '+' : flow === 'expense' && '\u2212')}
-                              {formatCurrency(template.amount)}
+                              {flow === 'transfer' ? formatCurrency(template.amount) : formatSignedCurrency(template.amount, flow)}
                             </td>
                             {showSheetColumn && (
-                              <td className="px-4 py-3 text-muted-foreground">{transferRoute ?? template.target_sheet}</td>
+                              <td className="px-4 py-3 text-muted-foreground">{destination ? '' : template.target_sheet}</td>
                             )}
                             <td className="px-4 py-3 text-muted-foreground">{capitalise(template.frequency)}</td>
                             <td className={cn('px-4 py-3', isOverdue ? 'text-fidra-warning' : 'text-muted-foreground')}>
@@ -851,11 +845,13 @@ export default function PlannedView() {
                                   'px-4 py-2 text-right tabular-nums font-mono',
                                   flow === 'income' ? 'text-fidra-positive/70' : flow === 'expense' && 'text-fidra-negative/70',
                                 )}>
-                                  {formatCurrency(inst.transaction.amount)}
+                                  {flow === 'transfer'
+                                    ? formatCurrency(inst.transaction.amount)
+                                    : formatSignedCurrency(inst.transaction.amount, flow)}
                                 </td>
                                 {showSheetColumn && <td className="px-4 py-2" />}
                                 <td className="px-4 py-2 text-muted-foreground text-xs">
-                                  {transferRoute ? 'Transfer' : capitalise(flow)}
+                                  {destination ? 'Transfer' : capitalise(flow)}
                                 </td>
                                 <td className="px-4 py-2">
                                   <div className="flex items-center gap-1">
@@ -976,7 +972,9 @@ export default function PlannedView() {
                   'text-xl font-display font-bold tabular-nums',
                   selectedTemplateDetails.flow === 'income' ? 'text-fidra-positive' : selectedTemplateDetails.flow === 'expense' && 'text-fidra-negative',
                 )}>
-                  {formatCurrency(selectedTemplateDetails.amount)}
+                  {selectedTemplateDetails.flow === 'transfer'
+                    ? formatCurrency(selectedTemplateDetails.amount)
+                    : formatSignedCurrency(selectedTemplateDetails.amount, selectedTemplateDetails.flow)}
                 </p>
                 <p className="text-xs text-foreground mt-2 truncate" title={selectedTemplateDetails.description}>
                   {selectedTemplateDetails.description}
@@ -1053,6 +1051,7 @@ export default function PlannedView() {
         }}
         transaction={convertingTransaction}
         isConversion
+        plannedCounterpartSheet={convertingInstanceRef.current?.counterpartSheet}
         incomeCategories={incomeCategories}
         expenseCategories={expenseCategories}
         sheets={sheetNames}

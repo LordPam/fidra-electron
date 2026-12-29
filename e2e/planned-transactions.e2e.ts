@@ -39,6 +39,7 @@ test('groups planned transactions by activity and bulk edits selected groups', a
 
   const coachRow = window.locator('tr').filter({ hasText: 'Coach hire' });
   const hotelRow = window.locator('tr').filter({ hasText: 'Hotel deposit' });
+  await expect(coachRow.getByRole('cell', { name: '−£25.00', exact: true })).toBeVisible();
   await coachRow.click();
   // Control-click is the native context-menu gesture on macOS; use the platform
   // multi-select modifier here. Ctrl keyboard shortcuts are covered below.
@@ -177,17 +178,122 @@ test('a planned transfer appears on both accounts and once in All Sheets', async
 
   const transfer = window.getByRole('row').filter({ hasText: 'Move money to savings' });
   const net = window.getByText('Net Planned', { exact: true }).locator('..');
-  await expect(transfer).toContainText('General → Savings');
+  await expect(transfer.getByRole('cell').nth(1)).toHaveText('Move money to savings');
+  await expect(transfer.getByRole('cell').nth(2)).toHaveText('General');
+  await expect(transfer.getByRole('cell').nth(3)).toHaveText('+£25.00');
   await expect(net).toContainText('+£25.00');
 
   await selectAccount('General');
-  await expect(transfer).toContainText('General → Savings');
+  await expect(transfer.getByRole('cell').nth(2)).toHaveText('Savings');
+  await expect(transfer.getByRole('cell').nth(3)).toHaveText('−£25.00');
   await expect(net).toContainText('-£25.00');
 
   await selectAccount('All Sheets');
   await expect(transfer).toHaveCount(1);
+  await expect(transfer.getByRole('cell').nth(2)).toHaveText('General → Savings');
+  await expect(transfer.getByRole('cell').nth(3)).toHaveText('£25.00');
   await expect(net).toContainText('£0.00');
 
   await selectAccount('Reserve');
   await expect(transfer).toHaveCount(0);
+});
+
+test('a planned transfer in Transactions projects both sides and records one linked pair', async ({ window }) => {
+  await window.evaluate(async () => {
+    const now = new Date().toISOString();
+    const date = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+    await window.api.createSheet('savings', 'Savings');
+    await window.api.createSheet('reserve', 'Reserve');
+    await window.api.savePlannedTemplate({
+      id: 'planned-move',
+      description: 'Savings top-up',
+      amount: '25.00',
+      start_date: date,
+      type: 'expense',
+      frequency: 'once',
+      target_sheet: 'General',
+      transfer_target_sheet: 'Savings',
+      category: null,
+      party: null,
+      activity: null,
+      notes: null,
+      end_date: null,
+      occurrence_count: null,
+      skipped_dates: '[]',
+      fulfilled_dates: '[]',
+      version: 1,
+      created_at: now,
+    });
+    await window.api.saveTransaction({
+      id: 'unpaired-receipt',
+      description: 'Unpaired transfer receipt',
+      amount: '5.00',
+      date,
+      type: 'income',
+      status: '--',
+      sheet: 'Reserve',
+      category: null,
+      party: null,
+      reference: null,
+      activity: null,
+      notes: null,
+      linked_id: 'missing-pair',
+      version: 1,
+      created_at: now,
+      modified_at: null,
+      modified_by: null,
+    });
+  });
+
+  await window.locator('a[href="#/transactions"]').click();
+  await window.getByTitle('Show planned transactions').click();
+  const selector = window.getByTestId('sidebar-sheet-selector');
+  const selectAccount = async (name: string) => {
+    await selector.click();
+    await window.getByRole('option', { name, exact: true }).click();
+  };
+  const transfer = window.getByRole('row').filter({ hasText: 'Savings top-up' });
+  const projected = window.getByText('Projected', { exact: true }).locator('..');
+  await selectAccount('All Sheets');
+  await expect(transfer).toHaveCount(2);
+  await expect(projected).toContainText('£5.00');
+
+  await selectAccount('General');
+  await expect(transfer).toHaveCount(1);
+  await expect(transfer.getByRole('cell', { name: 'Internal transfer out', exact: true })).toBeVisible();
+  await expect(transfer.getByRole('cell', { name: 'Savings', exact: true })).toBeVisible();
+  await expect(transfer.getByRole('cell', { name: '−£25.00', exact: true })).toBeVisible();
+
+  await selectAccount('Reserve');
+  await expect(transfer).toHaveCount(0);
+  const unpaired = window.getByRole('row').filter({ hasText: 'Unpaired transfer receipt' });
+  await expect(unpaired.getByRole('cell', { name: 'Internal transfer in', exact: true })).toBeVisible();
+  await expect(unpaired.getByRole('cell', { name: 'Account unavailable', exact: true })).toBeVisible();
+
+  await selectAccount('Savings');
+  await expect(transfer).toHaveCount(1);
+  await expect(transfer.getByRole('cell', { name: 'Internal transfer in', exact: true })).toBeVisible();
+  await expect(transfer.getByRole('cell', { name: 'General', exact: true })).toBeVisible();
+  await expect(projected).toContainText('£25.00');
+
+  await transfer.dblclick();
+  const convert = window.getByRole('dialog', { name: 'Convert Planned to Transaction' });
+  await expect(convert).toContainText('Transfer from General');
+  await convert.getByRole('button', { name: 'Add Transaction', exact: true }).click();
+  await expect(convert).toBeHidden();
+  await expect(transfer.getByRole('cell', { name: 'Auto', exact: true })).toBeVisible();
+
+  const posted = await window.evaluate(async () => (await window.api.getTransactions())
+    .filter((row) => row.description === 'Savings top-up'));
+  expect(posted).toHaveLength(2);
+  expect(posted[0].linked_id).toBeTruthy();
+  expect(posted[1].linked_id).toBe(posted[0].linked_id);
+  await expect(transfer.getByRole('cell', { name: 'General', exact: true })).toBeVisible();
+
+  await window.getByTitle(/^Undo: Record planned transfer/).click();
+  await expect(transfer.getByRole('cell', { name: 'Planned', exact: true })).toBeVisible();
+  await expect.poll(() => window.evaluate(async () => (await window.api.getTransactions())
+    .filter((row) => row.description === 'Savings top-up').length)).toBe(0);
+  await window.getByTitle(/^Redo: Record planned transfer/).click();
+  await expect(transfer.getByRole('cell', { name: 'Auto', exact: true })).toBeVisible();
 });

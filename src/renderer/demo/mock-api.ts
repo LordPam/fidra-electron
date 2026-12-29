@@ -1,3 +1,4 @@
+import { getPlannedTransferConversionRows, type PlannedTransferConversion } from '../../shared/planned-transfer';
 import type { ElectronApi } from '../../preload/preload';
 import type {
   AttachmentRow,
@@ -82,11 +83,24 @@ export function createDemoApi(): ElectronApi {
 
     saveTransaction: async (row: TransactionRow) => clone(upsertTransaction(row)),
 
+    saveTransfer: async (expense: TransactionRow, income: TransactionRow) => clone({
+      expense: upsertTransaction(expense),
+      income: upsertTransaction(income),
+    }),
+
+    getTransactionsByLinkedId: async (linkedId: string) =>
+      clone(state.transactions.filter((row) => row.linked_id === linkedId)),
+
     deleteTransaction: async (id: string) => {
-      const deletedAttachments = state.attachments.filter((row) => row.transaction_id === id);
-      state.attachments = state.attachments.filter((row) => row.transaction_id !== id);
-      state.transactions = state.transactions.filter((row) => row.id !== id);
-      return clone({ success: true, deletedAttachments });
+      const row = state.transactions.find((entry) => entry.id === id);
+      const counterpart = row?.linked_id ? state.transactions.find((entry) => entry.linked_id === row.linked_id && entry.id !== id) : null;
+      const deletedAttachments = state.attachments.filter((attachment) => attachment.transaction_id === id);
+      const counterpartAttachments = counterpart
+        ? state.attachments.filter((attachment) => attachment.transaction_id === counterpart.id)
+        : [];
+      state.attachments = state.attachments.filter((attachment) => attachment.transaction_id !== id && attachment.transaction_id !== counterpart?.id);
+      state.transactions = state.transactions.filter((entry) => entry.id !== id && entry.id !== counterpart?.id);
+      return clone({ success: Boolean(row), deletedAttachments, deletedCounterpart: counterpart ?? null, counterpartAttachments });
     },
 
     bulkSaveTransactions: async (rows: TransactionRow[]) => clone(rows.map(upsertTransaction)),
@@ -204,6 +218,19 @@ export function createDemoApi(): ElectronApi {
     deletePlannedTemplate: async (id: string) => {
       state.plannedTemplates = state.plannedTemplates.filter((row) => row.id !== id);
       return true;
+    },
+
+    applyPlannedTransferConversion: async (conversion: PlannedTransferConversion, direction: 'record' | 'undo') => {
+      const { expense, income, planAfter } = getPlannedTransferConversionRows(conversion);
+      if (direction === 'undo') {
+        state.transactions = state.transactions.filter((row) => row.id !== expense.id && row.id !== income.id);
+        upsertTemplate(conversion.template);
+        return;
+      }
+      upsertTransaction(expense);
+      upsertTransaction(income);
+      if (planAfter) upsertTemplate(planAfter);
+      else state.plannedTemplates = state.plannedTemplates.filter((row) => row.id !== conversion.template.id);
     },
 
     applyActivityChange: async (raw: ActivityChange): Promise<ActivityChange> => {

@@ -15,6 +15,10 @@ export function registerPlannedHandlers(): void {
     return operations.plannedBulkSave(resolveContext(event), data);
   });
 
+  ipcMain.handle('planned:applyTransferConversion', (event, conversion: unknown, direction: unknown) => {
+    return operations.plannedApplyTransferConversion(resolveContext(event), conversion, direction);
+  });
+
   ipcMain.handle('planned:delete', (event, id: unknown) => {
     return operations.plannedDelete(resolveContext(event), id);
   });
