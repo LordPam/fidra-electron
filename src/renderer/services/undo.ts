@@ -253,8 +253,9 @@ export function createConvertPlannedTransferCommand(
 ): UndoCommand {
   const conversion = { template, occurrenceDate, entry, incomeId: crypto.randomUUID(), linkedId: crypto.randomUUID() };
   const apply = async (direction: 'record' | 'undo') => {
-    await usePlannedStore.getState().applyTransferConversion(conversion, direction);
-    await useTransactionStore.getState().silentRefresh();
+    const planned = usePlannedStore.getState();
+    await planned.applyTransferConversion(conversion, direction);
+    await Promise.all([useTransactionStore.getState().refreshAfterMutation(), planned.silentRefresh()]);
   };
   return {
     description: `Record planned transfer: ${template.description}`,

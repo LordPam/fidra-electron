@@ -256,7 +256,7 @@ export default function TransactionsView() {
   const selectedTransactions = useMemo(() => {
     const ids = Object.keys(selectedIds).filter((id) => selectedIds[id]);
     if (ids.length === 0) return [];
-    return searchFiltered.filter((t) => ids.includes(t.id));
+    return searchFiltered.filter((t) => t.status !== 'planned' && ids.includes(t.id));
   }, [selectedIds, searchFiltered]);
 
   // Autocomplete data
@@ -496,7 +496,7 @@ export default function TransactionsView() {
         e.preventDefault();
         const allIds: RowSelectionState = {};
         for (const t of searchFiltered) {
-          allIds[t.id] = true;
+          if (t.status !== 'planned') allIds[t.id] = true;
         }
         setSelectedIds(allIds);
         return;

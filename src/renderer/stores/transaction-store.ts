@@ -25,6 +25,7 @@ interface TransactionState {
 
   loadAll: (sheet?: string) => Promise<void>;
   silentRefresh: (sheet?: string) => Promise<void>;
+  refreshAfterMutation: () => Promise<void>;
   addTransaction: (data: TransactionRow) => Promise<TransactionRow>;
   updateTransaction: (data: TransactionRow) => Promise<TransactionRow>;
   removeTransaction: (id: string) => Promise<DeleteResult>;
@@ -67,6 +68,11 @@ export const useTransactionStore = create<TransactionState>((set, get) => ({
     } catch (e) {
       console.warn('[TransactionStore] silentRefresh failed:', e);
     }
+  },
+
+  refreshAfterMutation: async () => {
+    set((state) => ({ _generation: state._generation + 1 }));
+    await get().silentRefresh();
   },
 
   addTransaction: async (data: TransactionRow) => {

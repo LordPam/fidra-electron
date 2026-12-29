@@ -530,7 +530,9 @@ export const TransactionTable = forwardRef<TransactionTableHandle, TransactionTa
       const count = rows.findIndex((r) => r.original.status !== 'planned');
       return count > 0 ? count : -1;
     }, [rows]);
-    const selectedRows = table.getSelectedRowModel().rows.map((r) => r.original);
+    const selectedRows = table.getSelectedRowModel().rows
+      .filter((row) => row.getCanSelect())
+      .map((row) => row.original);
 
     // Report the display-ordered row IDs to the parent for keyboard navigation
     const onDisplayedRowIdsChangeRef = useRef(onDisplayedRowIdsChange);

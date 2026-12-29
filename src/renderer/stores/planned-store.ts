@@ -113,7 +113,7 @@ export const usePlannedStore = create<PlannedState>((set, get) => ({
 
   applyTransferConversion: async (conversion, direction) => {
     await window.api.applyPlannedTransferConversion(conversion, direction);
-    await get().silentRefresh();
+    set((state) => ({ _generation: state._generation + 1 }));
   },
 
   restoreTemplate: async (data: PlannedTemplateRow) => {
